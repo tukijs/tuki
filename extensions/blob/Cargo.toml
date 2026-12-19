@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 tuki-core = { path = "../../crates/tuki-core", default-features = false }
 tuki-streams = { path = "../streams" }
+base64 = "0.23.1"
 getrandom = "0.4.4"
 uuid = { version = "1.29.3", default-features = false }
 

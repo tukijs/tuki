@@ -1,0 +1,32 @@
+---
+title: Blob and File
+description: Read immutable binary data with Blob, File, and FileReader.
+---
+
+`Blob` stores immutable bytes. `File` adds a name and modification time. `FileReader` reads a Blob or File asynchronously and reports progress through events.
+
+```js
+const reader = new FileReader();
+
+reader.addEventListener('load', () => {
+    console.log(reader.result);
+});
+
+reader.readAsText(new Blob(['Hello, Tuki!'], { type: 'text/plain' }));
+```
+
+## Reading data
+
+`FileReader` starts in `EMPTY`, changes to `LOADING` when a read begins, and reaches `DONE` on completion or abort. A second read during `LOADING` throws `InvalidStateError`.
+
+The reader supports `readAsArrayBuffer()`, `readAsBinaryString()`, `readAsDataURL()`, and `readAsText()`. Text reads use the supplied encoding label, then the Blob type's `charset`, and fall back to UTF-8.
+
+Each read fires `loadstart`, `progress`, and either `load` or `error`, followed by `loadend`. Call `abort()` to cancel a pending read. The reader also exposes matching `onloadstart`, `onprogress`, `onabort`, `onerror`, `onload`, and `onloadend` handler properties.
+
+Use `Blob.stream()` or `Blob.textStream()` when processing large data incrementally. `FileReader` produces a complete result in memory. `FileReaderSync` is not available.
+
+## Runtime access
+
+`Blob`, `File`, and `FileReader` operate on data already supplied to the runtime. `FileReader` does not open a host filesystem path. Use the filesystem APIs when code has permission to read host files.
+
+`URL.createObjectURL()` and `URL.revokeObjectURL()` are available when the `blob` and `url` extensions are installed. Object URLs belong to their runtime and are released when it shuts down.

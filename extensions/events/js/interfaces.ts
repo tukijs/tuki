@@ -64,6 +64,12 @@ export interface CustomEventState extends EventState {
     detail: unknown;
 }
 
+export interface ProgressEventState extends EventState {
+    lengthComputable: boolean;
+    loaded: number;
+    total: number;
+}
+
 export interface TargetState {
     // Listeners by type, created when the first listener is added.
     listeners: Map<string, Listener[]> | null;
@@ -363,6 +369,30 @@ export class CustomEvent extends Event {
     }
 }
 
+// https://xhr.spec.whatwg.org/#interface-progressevent
+export class ProgressEvent extends Event {
+    #state: ProgressEventState;
+
+    constructor(type: unknown, eventInitDict: unknown = undefined) {
+        const state = algorithms().constructProgressEvent(arguments.length, type, eventInitDict);
+
+        super(INTERNAL, state);
+        this.#state = state;
+    }
+
+    get lengthComputable(): boolean {
+        return this.#state.lengthComputable;
+    }
+
+    get loaded(): number {
+        return this.#state.loaded;
+    }
+
+    get total(): number {
+        return this.#state.total;
+    }
+}
+
 // https://dom.spec.whatwg.org/#interface-eventtarget
 export class EventTarget {
     #state: TargetState = { listeners: null, handlers: null };
@@ -548,6 +578,7 @@ defineInterface(Event.prototype, 'Event', [
     'initEvent',
 ]);
 defineInterface(CustomEvent.prototype, 'CustomEvent', ['detail', 'initCustomEvent']);
+defineInterface(ProgressEvent.prototype, 'ProgressEvent', ['lengthComputable', 'loaded', 'total']);
 defineInterface(MessageEvent.prototype, 'MessageEvent', [
     'data',
     'origin',

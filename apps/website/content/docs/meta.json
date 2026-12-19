@@ -17,6 +17,7 @@
     "workers",
     "async-context",
     "events",
+    "blob",
     "structured-clone",
     "storage",
     "crypto",

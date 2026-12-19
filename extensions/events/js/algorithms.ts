@@ -41,6 +41,7 @@ import type {
     CustomEventState,
     EventHandler,
     EventState,
+    ProgressEventState,
     EventTarget,
     Listener,
     TargetState,
@@ -54,6 +55,12 @@ interface EventInit {
 
 interface CustomEventInit extends EventInit {
     readonly detail: unknown;
+}
+
+interface ProgressEventInit extends EventInit {
+    readonly lengthComputable: boolean;
+    readonly loaded: number;
+    readonly total: number;
 }
 
 interface MessageEventInit extends EventInit {
@@ -121,6 +128,16 @@ const toEventInit = createDictionaryConverter<EventInit>('EventInit', [
 const toCustomEventInit = createDictionaryConverter<CustomEventInit>(
     'CustomEventInit',
     [{ key: 'detail', converter: (value: unknown) => value, defaultValue: null }],
+    toEventInit,
+);
+
+const toProgressEventInit = createDictionaryConverter<ProgressEventInit>(
+    'ProgressEventInit',
+    [
+        { key: 'lengthComputable', converter: toBoolean, defaultValue: false },
+        { key: 'loaded', converter: toUnsignedLongLong, defaultValue: 0 },
+        { key: 'total', converter: toUnsignedLongLong, defaultValue: 0 },
+    ],
     toEventInit,
 );
 
@@ -203,6 +220,27 @@ function constructCustomEvent(
     const state = createEventState(name, init) as CustomEventState;
 
     state.detail = init.detail;
+
+    return state;
+}
+
+// https://xhr.spec.whatwg.org/#dom-progressevent-progressevent
+function constructProgressEvent(
+    argumentCount: number,
+    type: unknown,
+    eventInitDict: unknown,
+): ProgressEventState {
+    const context = "Failed to construct 'ProgressEvent'";
+
+    requiredArguments(argumentCount, 1, context);
+
+    const name = toDOMString(type, `${context}: parameter 1`);
+    const init = toProgressEventInit(eventInitDict, `${context}: parameter 2`);
+    const state = createEventState(name, init) as ProgressEventState;
+
+    state.lengthComputable = init.lengthComputable;
+    state.loaded = init.loaded;
+    state.total = init.total;
 
     return state;
 }
@@ -975,6 +1013,7 @@ function anySignal(argumentCount: number, signals: unknown): AbortSignal {
 export const algorithms = ObjectFreeze({
     constructEvent,
     constructCustomEvent,
+    constructProgressEvent,
     constructMessageEvent,
     initEvent,
     initCustomEvent,

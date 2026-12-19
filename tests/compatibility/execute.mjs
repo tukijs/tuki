@@ -12,7 +12,6 @@ import { fetchWptResource, wptOrigin } from './wpt-server.mjs';
 const webApiNames = new Set([
     'Blob',
     'File',
-    'FileReader',
     'Fetch',
     'fetch',
     'Request',

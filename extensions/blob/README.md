@@ -1,16 +1,21 @@
 # tuki-blob
 
-`Blob` and `File` from the File API, and object URLs.
+`Blob`, `File`, and `FileReader` from the File API, and object URLs.
 
 ## API
 
-`Blob`, `File`, and, through the `blob-url` extension, `URL.createObjectURL()` and
-`URL.revokeObjectURL()`.
+`Blob`, `File`, and `FileReader` are installed as globals. `FileReader` supports
+`readAsArrayBuffer()`, `readAsBinaryString()`, `readAsDataURL()`, and `readAsText()`,
+with File API ready-state and progress events. It reads Blob and File values already
+provided to the runtime.
+
+The `blob-url` extension also installs `URL.createObjectURL()` and `URL.revokeObjectURL()`.
 
 ## Integration
 
 Runtime extension name: `blob`. Required extensions: [`webidl`](../webidl),
-[`encoding`](../encoding), and [`streams`](../streams), with their own dependencies.
+[`encoding`](../encoding), [`streams`](../streams), and [`events`](../events), with their
+own dependencies.
 
 The `blob-url` extension in this crate adds the `URL` static methods. It depends on `blob`
 and [`url`](../url), so neither of those depends on the other. The standard runtime installs

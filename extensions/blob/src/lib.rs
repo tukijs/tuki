@@ -7,8 +7,10 @@
 mod data;
 pub mod url;
 
+use std::io::Write;
 use std::{collections::HashMap, sync::Arc};
 
+use base64::{engine::general_purpose::STANDARD, write::EncoderWriter};
 use tuki_core::{
     bytes::with_bytes,
     extension, op, state,
@@ -140,6 +142,75 @@ fn blob_text(blob: NativeObject<'_, BlobHandle>) -> Result<String> {
     Ok(blob.borrow()?.text())
 }
 
+/// A FileReader data URL, base64-encoded directly from the shared Blob parts.
+#[op]
+fn blob_data_url(blob: NativeObject<'_, BlobHandle>, mime_type: String) -> Result<String> {
+    let data = blob.borrow()?;
+    let media_type = if mime_type.is_empty() { "" } else { &mime_type };
+    let prefix = format!("data:{media_type};base64,");
+    let byte_len: usize = data
+        .size()
+        .try_into()
+        .map_err(|_| Error::message("Blob is too large to encode as a data URL"))?;
+    let encoded_len = byte_len
+        .checked_add(2)
+        .and_then(|length| length.checked_div(3))
+        .and_then(|length| length.checked_mul(4))
+        .ok_or_else(|| Error::message("Blob is too large to encode as a data URL"))?;
+    let capacity = prefix
+        .len()
+        .checked_add(encoded_len)
+        .ok_or_else(|| Error::message("Blob is too large to encode as a data URL"))?;
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(capacity)
+        .map_err(|error| Error::message(error.to_string()))?;
+    output.extend_from_slice(prefix.as_bytes());
+
+    {
+        let mut encoder = EncoderWriter::new(&mut output, &STANDARD);
+        for part in data.parts() {
+            encoder
+                .write_all(part)
+                .map_err(|error| Error::message(error.to_string()))?;
+        }
+        encoder
+            .finish()
+            .map_err(|error| Error::message(error.to_string()))?;
+    }
+
+    String::from_utf8(output)
+        .map_err(|error| Error::message(format!("Base64 encoding produced invalid UTF-8: {error}")))
+}
+
+/// A FileReader binary string, where each byte is one code unit in the range 0..255.
+#[op]
+fn blob_binary_string(blob: NativeObject<'_, BlobHandle>) -> Result<String> {
+    let data = blob.borrow()?;
+    let byte_len: usize = data
+        .size()
+        .try_into()
+        .map_err(|_| Error::message("Blob is too large to read as a binary string"))?;
+    let utf8_len = data.parts().iter().try_fold(byte_len, |length, part| {
+        let non_ascii = part.iter().filter(|byte| **byte >= 0x80).count();
+        length
+            .checked_add(non_ascii)
+            .ok_or_else(|| Error::message("Blob is too large to read as a binary string"))
+    })?;
+    let mut output = String::new();
+    output
+        .try_reserve_exact(utf8_len)
+        .map_err(|error| Error::message(error.to_string()))?;
+
+    for part in data.parts() {
+        for byte in part.iter() {
+            output.push(char::from(*byte));
+        }
+    }
+
+    Ok(output)
+}
+
 #[op]
 fn blob_stream<'js>(ctx: Ctx<'js>, blob: NativeObject<'js, BlobHandle>) -> Result<Value<'js>> {
     let source = blob.borrow()?.source();
@@ -203,7 +274,7 @@ fn object_url_revoke(ctx: Ctx<'_>, url: String) -> Result<()> {
 
 extension! {
     name = "blob",
-    dependencies = ["webidl", "encoding", "streams"],
+    dependencies = ["webidl", "encoding", "streams", "events"],
     grants = ["blob-url", "fetch", "node-stream", "node"],
     ops = [
         blob_create,
@@ -211,6 +282,8 @@ extension! {
         blob_size,
         blob_bytes,
         blob_text,
+        blob_data_url,
+        blob_binary_string,
         blob_stream,
         blob_register_serializable,
         blob_mark_serializable,
