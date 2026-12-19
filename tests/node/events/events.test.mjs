@@ -117,6 +117,40 @@ test('identity, inheritance, listener ordering and mutation during dispatch', ()
     equal(emitter.eventNames().length, 0);
 });
 
+test('EventEmitter warns once when an event exceeds its listener limit', async () => {
+    const emitter = new EventEmitter();
+    emitter.setMaxListeners(1);
+    const disabledEmitter = new EventEmitter();
+    disabledEmitter.setMaxListeners(0);
+    const warnings = [];
+    const listener = (warning) => {
+        if (warning.emitter === emitter || warning.emitter === disabledEmitter)
+            warnings.push(warning);
+    };
+
+    process.on('warning', listener);
+
+    try {
+        emitter.on('event', () => {});
+        emitter.on('event', () => {});
+        emitter.on('event', () => {});
+        disabledEmitter.on('event', () => {});
+        disabledEmitter.on('event', () => {});
+
+        // process.emitWarning() emits its event on a later tick.
+        await new Promise((resolve) => setImmediate(resolve));
+    } finally {
+        process.off('warning', listener);
+    }
+
+    equal(warnings.length, 1);
+    equal(warnings[0].name, 'MaxListenersExceededWarning');
+    equal(warnings[0].emitter, emitter);
+    equal(warnings[0].type, 'event');
+    equal(warnings[0].count, 2);
+    equal(Object.keys(warnings[0]).join(','), 'name,emitter,type,count');
+});
+
 test('EventEmitterAsyncResource emits in its async resource scope', () => {
     const emitter = new EventEmitterAsyncResource({ name: 'EventEmitterTask', triggerAsyncId: 7 });
     let observed;

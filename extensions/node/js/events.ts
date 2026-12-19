@@ -11,6 +11,8 @@ import { queueMicrotask } from 'tuki:core/microtasks';
 import { isAbortSignal, isEventTarget, signalState, targetState } from 'tuki:events/interfaces';
 import { addAbortListenerToSignal, removeAbortListenerFromSignal } from 'tuki:events/algorithms';
 import { activeDomain, domainsEnabled } from 'tuki:node/domain-context';
+import { inspect } from 'tuki:node/inspect';
+import { emitWarning } from 'tuki:node/warnings';
 import { AsyncResource } from 'node:async_hooks';
 
 const {
@@ -35,6 +37,7 @@ const {
     PromiseReject,
     PromisePrototypeThen,
     NumberIsNaN,
+    String,
     Error,
 } = primordials;
 
@@ -58,6 +61,10 @@ const capture = Symbol('captureRejections');
 
 interface Listener extends Function {
     listener?: Function;
+}
+
+interface ListenerArray extends Array<Listener> {
+    warned?: boolean;
 }
 
 export interface EventEmitter {
@@ -170,6 +177,59 @@ function original(listener: Listener): Function {
     return listener.listener ?? listener;
 }
 
+function warnMaxListenersExceeded(
+    emitter: any,
+    name: string | symbol,
+    listeners: ListenerArray,
+): void {
+    const max = emitter._maxListeners === undefined ? defaultMaxListeners : emitter._maxListeners;
+
+    if (max <= 0 || listeners.length <= max || listeners.warned) return;
+
+    ObjectDefineProperty(listeners, 'warned', {
+        value: true,
+        configurable: true,
+        writable: true,
+        enumerable: true,
+    });
+
+    const warning = new Error(
+        `Possible EventEmitter memory leak detected. ${listeners.length} ${String(name)} listeners added to ${inspect(emitter, { depth: -1 })}. MaxListeners is ${max}. Use emitter.setMaxListeners() to increase limit`,
+    ) as Error & {
+        name: string;
+        emitter: object;
+        type: string | symbol;
+        count: number;
+    };
+
+    ObjectDefineProperty(warning, 'name', {
+        value: 'MaxListenersExceededWarning',
+        configurable: true,
+        writable: true,
+        enumerable: true,
+    });
+    ObjectDefineProperty(warning, 'emitter', {
+        value: emitter,
+        configurable: true,
+        writable: true,
+        enumerable: true,
+    });
+    ObjectDefineProperty(warning, 'type', {
+        value: name,
+        configurable: true,
+        writable: true,
+        enumerable: true,
+    });
+    ObjectDefineProperty(warning, 'count', {
+        value: listeners.length,
+        configurable: true,
+        writable: true,
+        enumerable: true,
+    });
+
+    emitWarning(warning);
+}
+
 function add(emitter: any, name: string | symbol, listener: Listener, prepend: boolean) {
     validateListener(listener);
     const table = events(emitter);
@@ -180,11 +240,15 @@ function add(emitter: any, name: string | symbol, listener: Listener, prepend: b
         current[name] = listener;
         emitter._eventsCount++;
     } else if (typeof existing === 'function') {
-        current[name] = prepend ? [listener, existing] : [existing, listener];
+        const listeners: ListenerArray = prepend ? [listener, existing] : [existing, listener];
+        current[name] = listeners;
+        warnMaxListenersExceeded(emitter, name, listeners);
     } else if (prepend) {
         ArrayPrototypeUnshift(existing, listener);
+        warnMaxListenersExceeded(emitter, name, existing);
     } else {
         ArrayPrototypePush(existing, listener);
+        warnMaxListenersExceeded(emitter, name, existing);
     }
     return emitter;
 }
