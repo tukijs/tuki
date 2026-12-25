@@ -12,7 +12,7 @@ Runtime extension name: `node`. Required extensions: [`encoding`](../encoding), 
 
 Included by the standard runtime through its `node` Cargo feature. Embedders using the minimal core builder must register `tuki_node::init()` and all required dependencies (including transitive ones).
 
-Buffer and process are installed as lazy globals and share identity with their module exports. `node:buffer` also exports the same `Blob` and `File` constructors installed by the Blob extension rather than defining separate classes. The legacy `global` alias is identical to `globalThis`. The embedder supplies `ProcessConfig` separately for each runtime. `process.nextTick()` and exit requests delegate to core scheduling and termination.
+Buffer and process are installed as lazy globals and share identity with their module exports. `node:buffer` also exports the same `Blob` and `File` constructors installed by the Blob extension rather than defining separate classes. `resolveObjectURL()` returns a Blob for a registered object URL, or `undefined` after revocation or for an unknown URL. The legacy `global` alias is identical to `globalThis`. The embedder supplies `ProcessConfig` separately for each runtime. `process.nextTick()` and exit requests delegate to core scheduling and termination.
 
 The navigator exposes `hardwareConcurrency`, `language`, `languages`, `platform`, and
 `userAgent`. It shares the affinity-aware CPU count operation with `node:os`, uses LibJS's

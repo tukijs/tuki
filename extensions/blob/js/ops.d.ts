@@ -18,4 +18,6 @@ declare module 'tuki:blob/ops' {
     export function blobMarkSerializable(object: object, identifier: number): void;
     export function objectUrlCreate(blob: BlobHandle, mimeType: string): string;
     export function objectUrlRevoke(url: string): void;
+    /** Returns the registered Blob handle, size, and MIME type, or an empty array. */
+    export function objectUrlResolve(url: string): [] | [BlobHandle, number, string];
 }
