@@ -4,4 +4,4 @@ description: Prepare the compiler, source build tools, and cache from the pinned
 runs:
   using: composite
   steps:
-    - uses: tukijs/libjs-sys/.github/actions/setup@587a73c704b3abba13eca2def70bbb5856b326f3
+    - uses: tukijs/libjs-sys/.github/actions/setup@ce4ea1b283bcc066150b7b70b98f83e12dcf4267

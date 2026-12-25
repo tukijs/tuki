@@ -10,7 +10,7 @@ publish = false
 
 [workspace.dependencies]
 # Pin the engine sources and native build recipe together.
-libjs-sys = { git = "https://github.com/tukijs/libjs-sys", rev = "587a73c704b3abba13eca2def70bbb5856b326f3", default-features = false }
+libjs-sys = { git = "https://github.com/tukijs/libjs-sys", rev = "ce4ea1b283bcc066150b7b70b98f83e12dcf4267", default-features = false }
 tokio = { version = "1.54.1" }
 
 # LibJS generates its bytecode interpreter with flapc at build time. Ladybird builds it
