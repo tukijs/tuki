@@ -5,13 +5,26 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      full:
+        description: Test all feature combinations across all platforms
+        type: boolean
+        default: false
+  schedule:
+    - cron: '41 3 * * 0'
+  workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Scheduled/manual full runs and release validation must not cancel PR CI.
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.full || github.event_name == 'schedule' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,14 +42,23 @@ defaults:
 
 jobs:
   checks:
-    name: Formatting, types, and lints
+    name: Types and tooling
     runs-on: ubuntu-24.04
+    outputs:
+      runtime: ${{ steps.scope.outputs.runtime }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Determine whether native tests are needed
+        id: scope
+        env:
+          BASE_SHA: ${{ !inputs.full && (github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'push' && github.event.before) || '' }}
+        run: python3 tools/ci_scope.py
       # Matches rust-toolchain.toml. The pinned LibJS revision needs this release.
       - uses: dtolnay/rust-toolchain@1.98.0
         with:
-          components: rustfmt, clippy
+          components: rustfmt
       - uses: tukijs/setup-tuki@f88770811893db2776ea2ab6adcfeb77206fd0d6 # v0.1.1
         with:
           tuki-version: '0.1.6'
@@ -61,40 +83,31 @@ jobs:
         run: |
           python3 -m unittest discover -s tools -p 'test_run_build.py'
           python3 -m unittest discover -s tools -p 'test_libjs_update.py'
+          python3 -m unittest discover -s tools -p 'test_ci_scope.py'
           python3 -m unittest discover -s tests/compatibility -p 'test_wpt_tools.py'
-      - uses: ./.github/actions/libjs
-        if: ${{ !cancelled() }}
-        id: libjs
-      - uses: Swatinem/rust-cache@v2
-        if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
-      - if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
-        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-      # Run the formatter with this commit's CLI so worker and event fixes are picked up
-      # before the next Tuki release.
-      - name: Build Tuki for formatting
-        if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
-        id: format-cli
-        run: cargo build -p tuki-cli
-      - if: ${{ !cancelled() && steps.format-cli.outcome == 'success' }}
-        run: ./target/debug/tuki run format:check
+      # Code changes are formatted with the current debug CLI in the test job.
+      - if: ${{ !cancelled() && steps.scope.outputs.runtime == 'false' }}
+        run: pnpm format:check
 
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.profile }}, ${{ matrix.features }})
+    needs: checks
+    # A tooling failure should not prevent the independent runtime suites from running.
+    if: ${{ !cancelled() && needs.checks.outputs.runtime != 'false' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-26, windows-2025]
         profile: [release]
-        features: [default, javascript-only]
-        # One debug build keeps Rust's overflow checks and debug assertions covered and
-        # keeps contributor builds working. The LibJS build does not depend on the profile.
+        features: ${{ fromJSON((inputs.full || github.event_name == 'schedule') && '["default", "javascript-only"]' || '["default"]') }}
         include:
           - os: ubuntu-24.04
             profile: debug
             features: default
+          - os: ubuntu-24.04
+            profile: release
+            features: javascript-only
     env:
       PROFILE_FLAG: ${{ matrix.profile == 'release' && '--release' || '' }}
       FEATURE_FLAG: ${{ matrix.features == 'javascript-only' && '--no-default-features' || '' }}
@@ -104,22 +117,30 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.98.0
         with:
-          components: rustfmt, clippy
+          components: ${{ matrix.profile == 'debug' && 'rustfmt, clippy' || '' }}
       - uses: ./.github/actions/libjs
         id: libjs
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.profile }}-${{ matrix.features }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@v4
+        with:
+          cache: ${{ matrix.profile == 'debug' }}
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
-      - run: cargo check --workspace ${{ env.PROFILE_FLAG }} ${{ env.FEATURE_FLAG }}
-      - run: cargo test --workspace --no-fail-fast ${{ env.PROFILE_FLAG }} ${{ env.FEATURE_FLAG }}
-        shell: bash
+      - name: Verify Cargo dependency lock
+        if: matrix.profile == 'debug'
+        run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: Workspace tests
+        if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
+        run: cargo test --workspace --locked --no-fail-fast ${{ env.PROFILE_FLAG }} ${{ env.FEATURE_FLAG }}
       - name: Typed native calls without JIT
-        run: cargo test -p tuki-core --test fast_ops ${{ env.PROFILE_FLAG }} ${{ env.FEATURE_FLAG }}
-        shell: bash
+        if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
+        # Select the same workspace feature graph rather than recompiling tuki-core
+        # with a different set of unified dependency features.
+        run: cargo test --workspace --locked --test fast_ops ${{ env.PROFILE_FLAG }} ${{ env.FEATURE_FLAG }}
         env:
           LIBJS_JIT: 'off'
       # The standalone CLI has a different feature graph from the workspace tests.
@@ -129,133 +150,71 @@ jobs:
         run: |
           cargo clean -p tuki-core -p tuki-runtime -p tuki-cli
           df -h .
+      # Check both lint configurations after releasing the large test binaries.
+      - name: Clippy
+        if: ${{ !cancelled() && steps.libjs.outcome == 'success' && matrix.profile == 'debug' }}
+        run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - name: Clippy without default features
+        if: ${{ !cancelled() && steps.libjs.outcome == 'success' && matrix.profile == 'debug' }}
+        run: cargo clippy --workspace --locked --all-targets --no-default-features -- -D warnings
       - name: Build the selected CLI configuration
         if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
         id: cli
-        run: cargo build -p tuki-cli ${{ env.PROFILE_FLAG }} ${{ env.FEATURE_FLAG }}
-        shell: bash
+        run: cargo build --locked -p tuki-cli ${{ env.PROFILE_FLAG }} ${{ env.FEATURE_FLAG }}
+      - name: Formatting with the current CLI
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.profile == 'debug' }}
+        run: |
+          pnpm install --frozen-lockfile
+          "$TUKI_BINARY" run format:check
       - name: Native addon smoke
         if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.os != 'windows-2025' }}
-        run: bash extensions/napi/tests/smoke.sh "${{ env.TUKI_BINARY }}"
+        run: bash extensions/napi/tests/smoke.sh "$TUKI_BINARY"
       - name: JavaScript conformance
         if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
-        run: pnpm test:runtime --runtime ${{ env.TUKI_BINARY }} ${{ env.JAVASCRIPT_FLAG }} --report test-results/runtime.json
-        shell: bash
+        run: pnpm test:runtime --runtime "$TUKI_BINARY" ${{ env.JAVASCRIPT_FLAG }} --report test-results/runtime.json
       - name: Pinned WPT subset
-        if: always() && steps.cli.outcome == 'success'
-        run: pnpm test:wpt --runtime ${{ env.TUKI_BINARY }} --report test-results/wpt.json
-        shell: bash
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
+        run: pnpm test:wpt --runtime "$TUKI_BINARY" --report test-results/wpt.json
+      - name: Node.js reference tests
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.profile == 'release' && matrix.features == 'default' }}
+        run: pnpm test:runtime --runtime node --report test-results/node.json
+      - name: Node.js differential tests
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.profile == 'release' && matrix.features == 'default' }}
+        run: pnpm test:differential --runtime "$TUKI_BINARY" --report test-results/differential.json
+      - name: Install npm smoke fixtures
+        if: ${{ !cancelled() && steps.cli.outcome == 'success' && matrix.profile == 'release' && matrix.features == 'default' }}
+        id: npm
+        run: pnpm test:npm:install
+      - name: npm smoke tests
+        if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
+        run: pnpm test:npm --runtime "$TUKI_BINARY" --report test-results/npm.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: conformance-${{ matrix.os }}-${{ matrix.profile }}-${{ matrix.features }}
           path: test-results/*.json
+      - name: Compile and execute from an independent Cargo workspace
+        if: ${{ !cancelled() && steps.libjs.outcome == 'success' && matrix.profile == 'release' && matrix.features == 'default' }}
+        run: |
+          cargo clean -p tuki-core -p tuki-runtime -p tuki-cli
+          trap 'rm -rf target/external-embed' EXIT
+          python tools/test_external_embed.py
 
   components:
     name: Minimal core and extensions (${{ matrix.os }})
+    needs: checks
+    if: ${{ !cancelled() && needs.checks.outputs.runtime != 'false' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26, windows-2025]
+        os: ${{ fromJSON((inputs.full || github.event_name == 'schedule') && '["ubuntu-24.04", "macos-26", "windows-2025"]' || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.98.0
-        with:
-          components: rustfmt, clippy
       - uses: ./.github/actions/libjs
-        id: libjs
       - uses: Swatinem/rust-cache@v2
-      - name: Minimal core
-        run: |
-          cargo test -p tuki-core --no-default-features --no-fail-fast
-          cargo build -p tuki-core --no-default-features --example minimal
-      # Each test executable links the engine. Keep dependency archives, but discard
-      # completed package artifacts before building the next feature combination.
-      - name: Discard completed core artifacts
-        if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
-        run: cargo clean -p tuki-core
-      - name: Individual extensions
-        if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
-        shell: bash
-        run: |
-          status=0
-          for extension in webidl url events structured-clone crypto encoding timers node console fs test-extension; do
-            cargo test -p "tuki-$extension" --no-fail-fast || status=1
-            cargo clean -p "tuki-$extension" || status=1
-          done
-          exit "$status"
-      - name: Runtime with selected extensions
-        if: ${{ !cancelled() && steps.libjs.outcome == 'success' }}
-        shell: bash
-        run: |
-          status=0
-          for features in webidl url url,node events structured-clone encoding timers node crypto crypto,node; do
-            cargo test -p tuki-runtime --no-default-features --features "$features" --no-fail-fast || status=1
-            cargo clean -p tuki-runtime || status=1
-            df -h .
-          done
-          exit "$status"
-
-  node:
-    name: Node.js differential tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-26, windows-2025]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.0
         with:
-          components: rustfmt, clippy
-      - uses: ./.github/actions/libjs
-        id: libjs
-      - uses: Swatinem/rust-cache@v2
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - run: node --version
-      - run: cargo build -p tuki-cli
-        id: cli
-      - if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
-        run: pnpm test:runtime --runtime node --report test-results/node.json
-      - if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
-        run: pnpm test:differential --runtime ./target/debug/tuki${{ runner.os == 'Windows' && '.exe' || '' }} --report test-results/differential.json
-      - if: ${{ !cancelled() && steps.cli.outcome == 'success' }}
-        run: pnpm test:npm:install
-        id: npm
-      - if: ${{ !cancelled() && steps.npm.outcome == 'success' }}
-        run: pnpm test:npm --runtime ./target/debug/tuki${{ runner.os == 'Windows' && '.exe' || '' }} --report test-results/npm.json
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: compatibility-${{ matrix.os }}
-          path: test-results/*.json
-
-  embedding:
-    name: External Cargo consumer (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-26, windows-2025]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.0
-      - uses: ./.github/actions/libjs
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-      - name: Compile and execute from an independent Cargo workspace
-        shell: bash
-        run: python tools/test_external_embed.py
-
-  dependency-lock:
-    name: Verify Cargo dependency lock
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.0
-      - run: cargo metadata --locked --format-version 1 > /dev/null
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Isolated core and extension configurations
+        run: bash tools/test_components.sh

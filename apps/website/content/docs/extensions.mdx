@@ -28,25 +28,26 @@ they use. Filesystem support enables Tokio's filesystem feature in its own crate
 
 ## Workspace and dependencies
 
-| Crate                   | Responsibility                                                                               | Required extensions                                      |
-| ----------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `tuki-core`             | LibJS, lifecycle, event loop, modules, state, source maps, primordials, microtasks           | None                                                     |
-| `tuki-runtime`          | Standard builder and feature selection                                                       | Selected by features                                     |
-| `tuki-console`          | Console globals and `node:console`                                                           | `node`                                                   |
-| `tuki-webidl`           | Shared Web IDL conversions and interface helpers                                             | None                                                     |
-| `tuki-crypto`           | Randomness, digests, HMAC, PBKDF2, scrypt, and Web Crypto                                    | `webidl`                                                 |
-| `tuki-encoding`         | Web encoding, Base64, and shared native codecs                                               | `webidl`                                                 |
-| `tuki-events`           | `Event`, `EventTarget`, `CustomEvent`, `ProgressEvent`, `AbortController`, and `AbortSignal` | `webidl`                                                 |
-| `tuki-structured-clone` | `structuredClone()`, using core's structured serialization                                   | `webidl`                                                 |
-| `tuki-timers`           | Timer globals, `node:timers`, and promise timers                                             | None                                                     |
-| `tuki-url`              | `URL`, `URLSearchParams`, `URLPattern`, and shared native IDNA                               | `webidl`                                                 |
-| `tuki-fs`               | Filesystem operations and `node:fs` modules                                                  | `node`, `encoding`, `node-url`, `node-stream`            |
-| `tuki-node`             | Node compatibility APIs                                                                      | `encoding`, `webidl`, `blob`, `workers`                  |
-| `tuki-performance`      | Monotonic clock, user timing and `node:perf_hooks`                                           | `events`, `webidl`                                       |
-| `tuki-streams`          | Web Streams and native byte sources and sinks                                                | `webidl`, `events`                                       |
-| `tuki-blob`             | `Blob`, `File`, `FileReader`, and object URL integration                                     | `webidl`, `encoding`, `streams`, `events`                |
-| `tuki-http`             | HTTP/1.1 and HTTP/2 server, `tuki:http`                                                      | `fetch`, `streams`, `events`, `url`                      |
-| `tuki-fetch`            | `Headers`, `Request`, `Response`, `FormData`, and body processing                            | `webidl`, `events`, `encoding`, `url`, `streams`, `blob` |
+| Crate                   | Responsibility                                                                               | Required extensions                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `tuki-core`             | LibJS, lifecycle, event loop, modules, state, source maps, primordials, microtasks           | None                                                         |
+| `tuki-runtime`          | Standard builder and feature selection                                                       | Selected by features                                         |
+| `tuki-console`          | Console globals and `node:console`                                                           | `inspect`                                                    |
+| `tuki-inspect`          | Shared value inspection, formatting, type checks, and argument validation                    | None                                                         |
+| `tuki-webidl`           | Shared Web IDL conversions and interface helpers                                             | None                                                         |
+| `tuki-crypto`           | Randomness, digests, HMAC, PBKDF2, scrypt, and Web Crypto                                    | `webidl`                                                     |
+| `tuki-encoding`         | Web encoding, Base64, and shared native codecs                                               | `webidl`                                                     |
+| `tuki-events`           | `Event`, `EventTarget`, `CustomEvent`, `ProgressEvent`, `AbortController`, and `AbortSignal` | `webidl`                                                     |
+| `tuki-structured-clone` | `structuredClone()`, using core's structured serialization                                   | `webidl`                                                     |
+| `tuki-timers`           | Timer globals, `node:timers`, and promise timers                                             | None                                                         |
+| `tuki-url`              | `URL`, `URLSearchParams`, `URLPattern`, and shared native IDNA                               | `webidl`                                                     |
+| `tuki-fs`               | Filesystem operations and `node:fs` modules                                                  | `node`, `encoding`, `node-url`, `node-stream`                |
+| `tuki-node`             | Node compatibility APIs                                                                      | `encoding`, `webidl`, `blob`, `workers`, `events`, `inspect` |
+| `tuki-performance`      | Monotonic clock, user timing and `node:perf_hooks`                                           | `events`, `webidl`                                           |
+| `tuki-streams`          | Web Streams and native byte sources and sinks                                                | `webidl`, `events`                                           |
+| `tuki-blob`             | `Blob`, `File`, `FileReader`, and object URL integration                                     | `webidl`, `encoding`, `streams`, `events`                    |
+| `tuki-http`             | HTTP/1.1 and HTTP/2 server, `tuki:http`                                                      | `fetch`, `streams`, `events`, `url`                          |
+| `tuki-fetch`            | `Headers`, `Request`, `Response`, `FormData`, and body processing                            | `webidl`, `events`, `encoding`, `url`, `streams`, `blob`     |
 
 The extensions live under `extensions/`, including TCP, UDP, TLS, workers, WebAssembly and Node-API. Consult the extension descriptors for dependencies and `crates/tuki-runtime/Cargo.toml` for feature selection. Each owns its
 TypeScript sources, build script, and native operations. Their Rust dependencies
@@ -56,9 +57,11 @@ bytes and borrow rooted typed-array views across native calls.
 
 Web Crypto, Encoding, events, URLs, and `structuredClone()` convert arguments with the shared
 [Web IDL extension](/docs/webidl).
-Node APIs keep their own validation. Console uses the existing Node inspection implementation. Filesystem wrappers use
+Node APIs keep their own validation. Console and Node share the `inspect` extension for value formatting, type checks and argument validation. Filesystem wrappers use
 Buffer and encoding helpers. Those dependencies are explicit rather than duplicated.
 Node decides whether `node:util` colors output from the runtime's own process environment.
+
+The `console` feature does not enable Node. It writes through a native operation and accepts functions or writable streams as custom console sinks. When both features are enabled, the standard builder registers `tuki_node::console::init()` (`node-console`) to bind the global console to Node process streams and install Node warnings, diagnostics and color detection.
 There is no `Tuki` global.
 Timer operations delegate to core scheduling without changing dispatch or checkpoints.
 

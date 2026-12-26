@@ -9,7 +9,8 @@ libjs-from-source = ["tuki-core/libjs-from-source"]
 default = ["standard", "typescript"]
 standard = ["workers", "napi", "console", "crypto", "encoding", "events", "structured-clone", "timers", "fs", "node", "url", "streams", "blob", "fetch", "performance", "http", "tcp", "udp", "wasm"]
 typescript = ["tuki-core/typescript"]
-console = ["dep:tuki-console", "node"]
+console = ["dep:tuki-console", "inspect"]
+inspect = ["dep:tuki-inspect"]
 crypto = ["dep:tuki-crypto", "webidl"]
 encoding = ["dep:tuki-encoding", "webidl"]
 events = ["dep:tuki-events", "webidl"]
@@ -17,7 +18,7 @@ structured-clone = ["dep:tuki-structured-clone", "webidl"]
 timers = ["dep:tuki-timers"]
 performance = ["dep:tuki-performance", "events", "webidl"]
 fs = ["dep:tuki-fs", "node", "encoding", "url", "blob"]
-node = ["dep:tuki-node", "encoding", "blob", "workers"]
+node = ["dep:tuki-node", "inspect", "encoding", "blob", "workers"]
 workers = ["dep:tuki-workers", "events", "webidl"]
 napi = ["dep:tuki-napi"]
 webidl = ["dep:tuki-webidl"]
@@ -34,6 +35,7 @@ wasm = ["dep:tuki-wasm", "encoding", "tuki-node?/wasi"]
 [dependencies]
 tuki-core = { path = "../tuki-core", default-features = false }
 tuki-console = { path = "../../extensions/console", optional = true }
+tuki-inspect = { path = "../../extensions/inspect", optional = true }
 tuki-crypto = { path = "../../extensions/crypto", optional = true }
 tuki-encoding = { path = "../../extensions/encoding", optional = true }
 tuki-events = { path = "../../extensions/events", optional = true }

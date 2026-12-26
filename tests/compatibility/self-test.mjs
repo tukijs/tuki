@@ -4,7 +4,7 @@ import http2 from 'node:http2';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { execute } from '../runner/execute.mjs';
+import { execute, parseProtocol } from '../runner/execute.mjs';
 import { runPool } from '../runner/pool.mjs';
 import {
     adaptNodeCommon,
@@ -473,10 +473,41 @@ try {
         path.join(root, 'tests/wpt/vendor/resources/testharness.js'),
         'utf8',
     );
+    // A corked stream models queued pipe writes that cannot complete until after
+    // the adapter's scheduled page close. Both report paths must wait for stdio.
+    const corkOutput = [
+        'process.stdout.cork();',
+        'process.stderr.cork();',
+        "console.error('queued diagnostic');",
+    ];
+    const releaseOutput = `add_completion_callback(() => setTimeout(() => {
+        process.stdout.uncork();
+        process.stderr.uncork();
+    }, 20));`;
+    const curatedDriver = path.join(temporary, 'wpt-curated-driver.mjs');
+    await fs.writeFile(
+        curatedDriver,
+        [
+            `import { runWpt } from ${JSON.stringify(adapter)};`,
+            ...corkOutput,
+            `await runWpt(${JSON.stringify({
+                classicScript: `test(() => assert_true(true), 'queued result');\n${releaseOutput}`,
+                placeholders: [],
+            })}, {});`,
+        ].join('\n'),
+    );
+    const curatedOutput = await execute(process.execPath, [curatedDriver], { timeout: 5000 });
+    assert.equal(curatedOutput.code, 0);
+    assert.deepEqual(parseProtocol(curatedOutput), [
+        { type: 'result', id: 0, name: 'queued result', status: 'pass' },
+    ]);
+    assert.match(curatedOutput.stderr, /queued diagnostic/);
+
     await fs.writeFile(
         wptDriver,
         [
             `import { runWptComprehensive } from ${JSON.stringify(adapter)};`,
+            ...corkOutput,
             'delete globalThis.fetch;',
             'delete globalThis.Blob;',
             'delete globalThis.File;',
@@ -490,11 +521,13 @@ try {
                     "test(() => assert_implements_optional(false, 'Optional feature absent'), 'Optional precondition');",
                     "test(() => { throw new ReferenceError('WebAssembly is not defined'); }, 'Missing WebAssembly');",
                     "test(() => { throw new ReferenceError('userVariable is not defined'); }, 'Ordinary missing variable');",
+                    releaseOutput,
                 ],
             })});`,
         ].join('\n'),
     );
     const wptOutput = await execute(process.execPath, [wptDriver], { timeout: 5000 });
+    assert.match(wptOutput.stderr, /queued diagnostic/);
     const wptResult = wptOutcome(wptOutput);
     assert.equal(wptResult.status, 'failed');
     assert.equal(wptResult.subtests.filter((test) => test.status === 'passed').length, 2);

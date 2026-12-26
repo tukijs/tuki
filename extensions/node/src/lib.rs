@@ -3,6 +3,7 @@ use std::io::{self, IsTerminal};
 use tuki_core::values::{self, Ctx};
 use tuki_core::{extension, op, state};
 
+pub mod console;
 pub mod crypto;
 pub mod descriptor;
 mod dotenv;
@@ -66,66 +67,6 @@ fn read_env_file(ctx: Ctx<'_>, path: String) -> values::Result<String> {
     let bytes = std::fs::read(&path)
         .map_err(|error| uv::throw_context(ctx, &error, "open", Some(&path), None))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-// Terminal columns, not UTF-16 units. Ignore C0/C1 controls without joining
-// Unicode sequences across them. ANSI escape sequences are stripped in JS.
-#[op]
-fn util_string_width(value: String) -> u32 {
-    terminal_columns(&value)
-}
-
-fn terminal_columns(value: &str) -> u32 {
-    use unicode_width::UnicodeWidthStr;
-
-    value
-        .split(char::is_control)
-        .map(UnicodeWidthStr::width)
-        .sum::<usize>() as u32
-}
-
-#[op]
-fn util_type_brand(value: values::Value<'_>, kind: String) -> bool {
-    value.has_util_brand(&kind)
-}
-
-/// `[state, result]` for a promise, where state is 0 pending, 1 fulfilled or 2 rejected.
-/// Empty for other values. Reads the internal slots without running user code.
-#[op]
-fn util_promise_details<'js>(value: values::Value<'js>) -> Vec<values::Value<'js>> {
-    let Some(promise) = values::Promise::from_value(value.clone()) else {
-        return Vec::new();
-    };
-    let ctx = value.ctx();
-
-    match promise.status() {
-        values::PromiseStatus::Pending => vec![ctx.number(0.0)],
-        values::PromiseStatus::Fulfilled => vec![ctx.number(1.0), promise.result()],
-        values::PromiseStatus::Rejected => vec![ctx.number(2.0), promise.result()],
-    }
-}
-
-/// `[target, handler]` for a proxy and an empty list for other values.
-#[op]
-fn util_proxy_details<'js>(value: values::Value<'js>) -> Vec<values::Value<'js>> {
-    value
-        .proxy_details()
-        .map(|(target, handler)| vec![target, handler])
-        .unwrap_or_default()
-}
-
-/// `[isKeyValue, ...entries]` for a Map or Set iterator, with the entries V8's previewEntries
-/// reports, and an empty list for other values. The iterator does not advance.
-#[op]
-fn util_preview_entries<'js>(value: values::Value<'js>) -> Vec<values::Value<'js>> {
-    let Some((entries, is_key_value)) = value.collection_iterator_preview() else {
-        return Vec::new();
-    };
-
-    let mut result = Vec::with_capacity(entries.len() + 1);
-    result.push(value.ctx().boolean(is_key_value));
-    result.extend(entries);
-    result
 }
 
 #[op]
@@ -290,15 +231,10 @@ fn teamcity_supports_color(version: &str) -> bool {
 extension! {
     name = "node",
     state = initialize,
-    dependencies = ["encoding", "webidl", "blob", "events", "workers"],
-    grants = ["fs", "node-crypto", "console", "node-url", "node-stream", "node-net", "node-dgram", "node-dns", "node-ffi", "node-sqlite", "node-test", "node-tls", "node-http", "node-zlib", "node-wasi"],
+    dependencies = ["encoding", "webidl", "blob", "events", "workers", "inspect"],
+    grants = ["fs", "node-crypto", "node-console", "node-url", "node-stream", "node-net", "node-dgram", "node-dns", "node-ffi", "node-sqlite", "node-test", "node-tls", "node-http", "node-zlib", "node-wasi"],
     ops = [
         console_colors_enabled,
-        util_type_brand,
-        util_string_width,
-        util_promise_details,
-        util_proxy_details,
-        util_preview_entries,
         util_system_errors,
         navigator_identity,
         parse_env_entries,
@@ -366,13 +302,13 @@ extension! {
             Private "node/stdio-config" => ts("process/stdio_config.ts"),
             Private "node/mime" => ts("util/mime.ts"),
             Private "node/heap-statistics" => ts("internal/heap_statistics.ts"),
-            Private "node/util-brands" => ts("util/brands.ts"),
-            Private "node/inspect" => ts("util/inspect.ts"),
+            Private "node/util-brands" => ts("inspect/brands.ts"),
+            Private "node/inspect" => ts("inspect/inspect.ts"),
             Private "node/tty-color" => ts("tty/color.ts"),
             Private "node/domain-context" => ts("internal/domain_context.ts"),
             Private "node/source-map" => ts("module/source_map.ts"),
             Private "node/module-hooks" => ts("module/hooks.ts"),
-            Private "node/errors" => ts("internal/errors.ts"),
+            Private "node/errors" => ts("inspect/errors.ts"),
             Private "node/comparisons" => ts("internal/comparisons.ts"),
             Private "node/querystring-encoding" => ts("querystring/encoding.ts"),
             Private "node/path-impl" => ts("path/impl.ts"),
@@ -388,7 +324,7 @@ extension! {
             "path/win32" => ts("path/win32.ts"),
             "process" => ts("process/mod.ts"),
             "util" => ts("util/mod.ts"),
-            "util/types" => ts("util/types.ts"),
+            "util/types" => ts("inspect/types.ts"),
             "v8" => ts("v8.ts"),
             "inspector" => ts("inspector/mod.ts"),
             "inspector/promises" => ts("inspector/promises.ts"),
@@ -412,23 +348,7 @@ extension! {
 
 #[cfg(test)]
 mod tests {
-    use super::{console_size_name, teamcity_supports_color, terminal_columns};
-
-    #[test]
-    fn unicode_terminal_columns() {
-        for (text, width) in [
-            ("ASCII", 5),
-            ("界", 2),
-            ("e\u{301}", 1),
-            ("🚀", 2),
-            ("👩‍💻", 2),
-            ("🇳🇵", 2),
-            ("1️⃣", 2),
-            ("\u{1b}a\n\u{85}", 1),
-        ] {
-            assert_eq!(terminal_columns(text), width, "{text:?}");
-        }
-    }
+    use super::{console_size_name, teamcity_supports_color};
 
     #[test]
     fn console_size_names_follow_node_pattern() {

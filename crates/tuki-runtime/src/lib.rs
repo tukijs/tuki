@@ -46,8 +46,12 @@ pub fn builder() -> RuntimeBuilder {
         .extension(tuki_node::sqlite::init());
     #[cfg(feature = "napi")]
     let builder = builder.extension(tuki_napi::init());
+    #[cfg(feature = "inspect")]
+    let builder = builder.extension(tuki_inspect::init());
     #[cfg(feature = "console")]
     let builder = builder.extension(tuki_console::init());
+    #[cfg(all(feature = "node", feature = "console"))]
+    let builder = builder.extension(tuki_node::console::init());
     #[cfg(feature = "timers")]
     let builder = builder.extension(tuki_timers::init());
     #[cfg(feature = "fs")]

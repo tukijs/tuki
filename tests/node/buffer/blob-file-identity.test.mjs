@@ -1,5 +1,6 @@
+// META: {"mode": "differential"}
 import { test, assert, assertStrictEquals as equal } from '../../harness/mod.mjs';
-import buffer, { Blob, File, Buffer } from 'node:buffer';
+import buffer, { Blob, File, Buffer, resolveObjectURL } from 'node:buffer';
 import { createRequire } from 'node:module';
 
 test('buffer exports the actual global Blob and File constructors', async () => {
@@ -10,6 +11,7 @@ test('buffer exports the actual global Blob and File constructors', async () => 
     }
     equal(Blob, globalThis.Blob);
     equal(File, globalThis.File);
+    equal(buffer.resolveObjectURL, resolveObjectURL);
     const blob = new Blob(['hello'], { type: 'text/plain' });
     const file = new File([blob], 'test.txt', { type: 'text/plain' });
     assert(blob instanceof Blob);
@@ -24,4 +26,25 @@ test('buffer exports the actual global Blob and File constructors', async () => 
     equal(Buffer.from('{"ok":true}') instanceof Blob, false);
     equal('text' instanceof Blob, false);
     equal(undefined instanceof Blob, false);
+});
+
+test('node:buffer resolves and revokes shared Blob object URLs', async () => {
+    const blob = new Blob(['shared contents'], { type: 'text/plain;charset=utf-8' });
+    const id = URL.createObjectURL(blob);
+
+    try {
+        const resolved = resolveObjectURL(id);
+        assert(resolved instanceof Blob);
+        equal(resolved.size, blob.size);
+        equal(resolved.type, blob.type);
+        equal(await resolved.text(), 'shared contents');
+        equal(await resolveObjectURL(`${id}?foo=bar`)?.text(), 'shared contents');
+        equal(await resolveObjectURL(`${id}#foo`)?.text(), 'shared contents');
+        equal(await resolveObjectURL(`${id}?foo=bar#baz`)?.text(), 'shared contents');
+        equal(resolveObjectURL('blob:null/not-registered'), undefined);
+    } finally {
+        URL.revokeObjectURL(id);
+    }
+
+    equal(resolveObjectURL(id), undefined);
 });

@@ -1,4 +1,4 @@
-import console from 'node:console';
+import console from 'tuki:console/console';
 import { readLine } from 'tuki:console/ops';
 import { primordials } from 'tuki:core/primordials';
 

@@ -6,7 +6,7 @@ use tuki_core::stdio::{self, StdioStream};
 use tuki_core::values::{Ctx, Result};
 use tuki_core::{extension, op};
 
-/// Writes one console line. Like Node's console, write failures such as a closed pipe
+/// Writes a formatted console chunk. Like Node's console, write failures such as a closed pipe
 /// are ignored, so `tuki script.js | head -1` does not abort the runtime.
 #[op]
 fn print(ctx: Ctx<'_>, value: String, error: bool) {
@@ -17,21 +17,20 @@ fn print(ctx: Ctx<'_>, value: String, error: bool) {
             StdioStream::Stdout
         };
 
-        redirect.write(stream, format!("{value}\n").as_bytes());
+        redirect.write(stream, value.as_bytes());
 
         return;
     }
 
     let _ = if error {
-        write_line(io::stderr().lock(), &value)
+        write_chunk(io::stderr().lock(), &value)
     } else {
-        write_line(io::stdout().lock(), &value)
+        write_chunk(io::stdout().lock(), &value)
     };
 }
 
-fn write_line(mut stream: impl Write, value: &str) -> io::Result<()> {
+fn write_chunk(mut stream: impl Write, value: &str) -> io::Result<()> {
     stream.write_all(value.as_bytes())?;
-    stream.write_all(b"\n")?;
     stream.flush()
 }
 
@@ -69,11 +68,15 @@ fn read_line(message: String) -> Result<Option<String>> {
 
 extension! {
     name = "console",
-    dependencies = ["node"],
+    dependencies = ["inspect"],
+    grants = ["node-console"],
     ops = [print, monotonic_now, read_line],
     modules = {
-        tuki { Private "console/bootstrap" => ts("bootstrap.ts") }
-        node { "console" => ts("console.ts") }
+        tuki {
+            Private "console/bootstrap" => ts("bootstrap.ts"),
+            Private "console/console" => ts("console.ts"),
+        }
+        node { "console" => ts("mod.ts") }
     },
     bootstrap = ["tuki:console/bootstrap"],
 }
