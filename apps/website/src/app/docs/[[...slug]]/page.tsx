@@ -1,4 +1,3 @@
-import { Painting } from '@/components/painting';
 import { source } from '@/lib/source';
 import {
     DocsBody,
@@ -24,7 +23,6 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
 
     return (
         <DocsPage toc={toc} full={page.data.full}>
-            {page.url === '/docs' && <Painting name="trail" />}
             <DocsTitle className="tuki-doc-title">{page.data.title}</DocsTitle>
             <DocsDescription className="tuki-doc-description mb-0">
                 {page.data.description}

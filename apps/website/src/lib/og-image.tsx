@@ -2,28 +2,23 @@ import sharp from 'sharp';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ImageResponse } from 'next/og';
-import { appName } from './shared';
+import { appName, headline, appDescription } from './shared';
 
-const icon = readFile(path.join(process.cwd(), 'public/icon.png'), 'base64');
+const icon = sharp(path.join(process.cwd(), 'public/lamp.svg'))
+    .resize(52, 62)
+    .png()
+    .toBuffer()
+    .then((buffer) => buffer.toString('base64'));
 const fontDirectory = path.join(process.cwd(), 'node_modules/geist/dist/fonts/geist-sans');
-const regularFont = readFile(path.join(fontDirectory, 'Geist-Regular.ttf'));
 const semiboldFont = readFile(path.join(fontDirectory, 'Geist-SemiBold.ttf'));
 
-interface OgImage {
-    title: string;
-    description?: string;
-    section: string;
-    home?: boolean;
-}
-
-// The SVG rasterizer used by ImageResponse drops WebP backgrounds.
-const artwork = sharp(path.join(process.cwd(), 'src/lib/social.webp'))
-    .jpeg({ quality: 92 })
+// ImageResponse cannot decode WebP. Prepare the same backdrop once per build worker.
+const artwork = sharp(path.join(process.cwd(), 'src/art/tuki.webp'))
+    .resize(945, 630)
+    .jpeg({ quality: 94 })
     .toBuffer();
 
-export async function createOgImage({ title, description, section, home = false }: OgImage) {
-    const iconUrl = `data:image/png;base64,${await icon}`;
-
+export async function createOgImage({ title }: { title?: string }) {
     return new ImageResponse(
         <div
             style={{
@@ -31,31 +26,43 @@ export async function createOgImage({ title, description, section, home = false 
                 height: '100%',
                 display: 'flex',
                 flexDirection: 'column',
-                padding: '56px 62px',
+                padding: '60px 64px',
                 fontFamily: 'Geist',
-                color: '#fff9ee',
-                background: '#0d111c',
+                fontWeight: 600,
+                color: '#faf9f6',
+                background: '#09090e',
             }}
         >
             {/* oxlint-disable-next-line next/no-img-element */}
             <img
                 src={`data:image/jpeg;base64,${(await artwork).toString('base64')}`}
-                width={1200}
+                width={945}
                 height={630}
                 alt=""
-                style={{ position: 'absolute', top: 0, left: 0 }}
+                style={{ position: 'absolute', top: 0, right: 0 }}
+            />
+            <div
+                style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    width: 1200,
+                    height: 630,
+                    backgroundImage:
+                        'linear-gradient(to right, #09090e 22%, rgba(9,9,14,0.88) 44%, rgba(9,9,14,0) 70%)',
+                }}
             />
             <div
                 style={{
                     display: 'flex',
                     alignItems: 'center',
-                    fontSize: 44,
-                    fontWeight: 600,
-                    gap: 12,
+                    fontSize: 46,
+                    letterSpacing: '-0.05em',
+                    gap: 10,
                 }}
             >
                 {/* oxlint-disable-next-line next/no-img-element */}
-                <img src={iconUrl} width={62} height={62} alt="" />
+                <img src={`data:image/png;base64,${await icon}`} width={52} height={62} alt="" />
                 {appName}
             </div>
             <div
@@ -64,48 +71,45 @@ export async function createOgImage({ title, description, section, home = false 
                     flexDirection: 'column',
                     flex: 1,
                     justifyContent: 'center',
-                    width: 660,
+                    width: 690,
+                    fontSize: title && title.length > 32 ? 52 : 66,
+                    letterSpacing: '-0.055em',
+                    lineHeight: 1.08,
                 }}
             >
-                <div
-                    style={{
-                        display: 'block',
-                        fontSize: home ? 76 : title.length > 36 ? 50 : 64,
-                        fontWeight: 600,
-                        letterSpacing: '-0.045em',
-                        lineHeight: 1.08,
-                        lineClamp: 3,
-                    }}
-                >
-                    {title}
-                </div>
-                {description && (
+                {title ? (
+                    <div style={{ display: 'block', lineClamp: 3 }}>{title}</div>
+                ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column' }}>
+                        <div>{headline[0]}</div>
+                        <div>{headline[1]}</div>
+                        <div style={{ display: 'flex', gap: 15 }}>
+                            {headline[2]}
+                            <span style={{ color: '#ffa352' }}>{headline[3]}</span>
+                        </div>
+                    </div>
+                )}
+                {title && (
                     <div
                         style={{
-                            display: 'block',
-                            color: '#dae4f0',
-                            fontSize: 26,
-                            lineHeight: 1.4,
-                            marginTop: 22,
-                            lineClamp: 3,
-                            width: 590,
+                            fontSize: 28,
+                            width: 490,
+                            marginTop: 28,
+                            color: '#ffa352',
+                            letterSpacing: '-0.025em',
+                            lineHeight: 1.25,
                         }}
                     >
-                        {description}
+                        {appDescription}
                     </div>
                 )}
             </div>
-            <div style={{ display: 'flex', color: '#ffbf69', fontSize: 24 }}>
-                tuki.js.org · {section}
-            </div>
+            <div style={{ display: 'flex', color: '#b4b3bf', fontSize: 24 }}>tuki.js.org</div>
         </div>,
         {
             width: 1200,
             height: 630,
-            fonts: [
-                { name: 'Geist', data: await regularFont, weight: 400, style: 'normal' },
-                { name: 'Geist', data: await semiboldFont, weight: 600, style: 'normal' },
-            ],
+            fonts: [{ name: 'Geist', data: await semiboldFont, weight: 600, style: 'normal' }],
         },
     );
 }

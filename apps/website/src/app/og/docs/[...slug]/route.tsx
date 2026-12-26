@@ -12,8 +12,6 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
 
     return createOgImage({
         title: page.data.title,
-        description: page.data.description,
-        section: 'Documentation',
     });
 }
 

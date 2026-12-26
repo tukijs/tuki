@@ -1,4 +1,3 @@
-import { Painting } from '@/components/painting';
 import { reportMetadata, suites } from '@/lib/reports';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
@@ -29,7 +28,6 @@ export default async function CompatibilitySuitePage({
                     <h1>{selected.title}</h1>
                     <p>{selected.description}</p>
                 </div>
-                <Painting name="bridge" />
             </header>
             <CompatibilityDashboard suite={selected.suite} />
         </main>

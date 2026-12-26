@@ -9,7 +9,7 @@ const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
 
 export const metadata: Metadata = {
     title: {
-        default: `${appName} | JavaScript and TypeScript runtime`,
+        default: `${appName} | ${appDescription}`,
         template: `%s | ${appName}`,
     },
     description: appDescription,

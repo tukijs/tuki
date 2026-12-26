@@ -10,30 +10,30 @@
 }
 
 :root {
-    --color-fd-background: #fbf8f1;
-    --color-fd-foreground: #1d2839;
-    --color-fd-muted: #f0ece4;
-    --color-fd-muted-foreground: #556173;
-    --color-fd-popover: #fffcf7;
-    --color-fd-card: #fffdf8;
-    --color-fd-border: #ddd8ce;
-    --color-fd-primary: #a54b0b;
+    --color-fd-background: #faf9f7;
+    --color-fd-foreground: #19181d;
+    --color-fd-muted: #f1efec;
+    --color-fd-muted-foreground: #615e66;
+    --color-fd-popover: #ffffff;
+    --color-fd-card: #ffffff;
+    --color-fd-border: #e2dfdb;
+    --color-fd-primary: #ad4409;
     --color-fd-primary-foreground: white;
-    --color-fd-accent: #eae4d9;
-    --ice: #23698c;
+    --color-fd-accent: #f9e8dc;
+    --ice: #14617b;
 }
 html.dark {
-    --color-fd-background: #0d1320;
-    --color-fd-foreground: #faf5eb;
-    --color-fd-muted: #182131;
-    --color-fd-muted-foreground: #b1bed1;
-    --color-fd-popover: #192335;
-    --color-fd-card: #131d2e;
-    --color-fd-border: #2b384d;
-    --color-fd-primary: #ffb759;
-    --color-fd-primary-foreground: #111723;
-    --color-fd-accent: #29374d;
-    --ice: #90cdeb;
+    --color-fd-background: #09090e;
+    --color-fd-foreground: #faf9f6;
+    --color-fd-muted: #19191f;
+    --color-fd-muted-foreground: #b4b3bf;
+    --color-fd-popover: #19191f;
+    --color-fd-card: #111117;
+    --color-fd-border: #2a2a33;
+    --color-fd-primary: #ffa352;
+    --color-fd-primary-foreground: #170d06;
+    --color-fd-accent: #29262a;
+    --ice: #99d9e8;
 }
 :root,
 html.dark {
@@ -104,6 +104,7 @@ body {
 .masthead nav {
     gap: 26px;
     margin-left: 24px;
+    color: var(--color-fd-muted-foreground);
 }
 .masthead a:hover,
 .masthead [data-active='true'],
@@ -112,7 +113,7 @@ body {
 }
 .find {
     gap: 9px;
-    background: var(--color-fd-muted);
+    background: var(--color-fd-card);
     border: 1px solid var(--color-fd-border);
     border-radius: 7px;
     margin-left: auto;
@@ -224,30 +225,32 @@ button:not(:disabled) {
         gap: 4px;
     }
 }
-.painting {
-    border-radius: 8px;
-    object-fit: cover;
-    width: 100%;
-}
 .lost-page {
     text-align: center;
 }
-.lost-page img {
-    max-width: 650px;
+.lost-page::before {
+    content: '';
+    display: block;
     margin: 0 auto 32px;
+    width: min(100%, 540px);
+    aspect-ratio: 3/2;
+    background: url('../art/tuki.webp') center/cover;
+    border-radius: 12px;
 }
-.trail {
-    height: clamp(130px, 15vw, 218px);
-    margin-bottom: 12px;
+:focus-visible {
+    outline: 2px solid var(--color-fd-primary);
+    outline-offset: 3px;
 }
 #nd-sidebar {
     background: var(--color-fd-background);
 }
 :is(#nd-sidebar, #nd-sidebar-mobile) a {
-    border-radius: 0;
+    border-radius: 6px;
 }
 :is(#nd-sidebar, #nd-sidebar-mobile) a[data-active='true'] {
     font-weight: 600;
+    background: color-mix(in srgb, var(--color-fd-primary) 10%, transparent);
+    color: var(--color-fd-primary);
 }
 #nd-toc a[data-active='true'] {
     font-weight: 600;
@@ -278,7 +281,9 @@ button:not(:disabled) {
     caret-color: var(--color-fd-primary);
 }
 .tuki-doc-title {
-    font-size: clamp(30px, 3vw, 42px);
+    font-size: clamp(34px, 4vw, 54px);
+    font-weight: 620;
+    text-wrap: balance;
     line-height: 1.15;
     letter-spacing: -0.045em;
 }
@@ -294,13 +299,15 @@ button:not(:disabled) {
     gap: 8px;
     padding-bottom: 20px;
     border-bottom: 1px solid var(--color-fd-border);
+    margin-bottom: 8px;
 }
 .tuki-doc-body {
     font-size: 16px;
     line-height: 1.75;
 }
 .tuki-doc-body :is(h2, h3, h4) {
-    letter-spacing: -0.025em;
+    letter-spacing: -0.04em;
+    font-weight: 600;
 }
 
 .site-content {
@@ -382,7 +389,7 @@ button:not(:disabled) {
 
 .compatibility-metrics {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
     gap: 1.25rem 2rem;
     margin: 2rem 0;
     border-block: 1px solid var(--color-fd-border);
@@ -396,6 +403,8 @@ button:not(:disabled) {
 
 .compatibility-metrics dd {
     font-variant-numeric: tabular-nums;
+    font-size: 1.15rem;
+    font-weight: 550;
 }
 
 .compatibility-provenance,

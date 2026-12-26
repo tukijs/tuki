@@ -79,6 +79,9 @@ export function InstallCommand() {
                         Windows
                     </button>
                 </div>
+                <Link className="tuki-install-details" href="/docs/installation">
+                    More options →
+                </Link>
             </div>
             <div className="tuki-command">
                 <span className="tuki-prompt" aria-hidden="true">
@@ -87,9 +90,6 @@ export function InstallCommand() {
                 <code>{commands[platform]}</code>
                 <CopyButton key={platform} value={commands[platform]} />
             </div>
-            <Link className="tuki-install-details" href="/docs/installation">
-                Other installation options ↗
-            </Link>
         </div>
     );
 }
@@ -97,12 +97,12 @@ export function InstallCommand() {
 const examples = [
     {
         name: 'HTTP server',
-        title: 'Serve an HTTP request',
+        title: 'Start an HTTP server',
         file: 'server.ts',
         code: "import { serve } from 'tuki:http';\n\nconst server = serve({\n  port: 3000,\n  hostname: '127.0.0.1',\n  fetch: () => new Response('Hello from Tuki'),\n});\n\nconsole.log(server.url.href);",
         command: 'tuki server.ts',
         output: 'http://127.0.0.1:3000/\n\n$ curl http://127.0.0.1:3000\nHello from Tuki',
-        note: 'Save the server as server.ts. Run it in one terminal and use curl in another to request the greeting.',
+        note: 'Save this as server.ts and run tuki server.ts. Open a second terminal to test it with curl.',
         href: '/docs/http',
     },
     {
@@ -181,7 +181,6 @@ export function CodeDemo() {
                 <h2>{example.title}</h2>
                 <p>{example.note}</p>
                 <Link href={example.href}>Read the guide →</Link>
-                <Link href="/docs/getting-started">CLI guide →</Link>
             </div>
             <div className="tuki-demo">
                 <div className="tuki-demo-top">
@@ -233,28 +232,5 @@ export function CodeDemo() {
                 </div>
             </div>
         </section>
-    );
-}
-
-export function RustExample() {
-    const code = `let mut runtime = tuki_runtime::builder().build()?;
-runtime.execute_main_module("main.ts").await?;`;
-
-    return (
-        <div className="tuki-demo">
-            <div className="tuki-pane-heading">
-                Rust <CopyButton value={code} />
-            </div>
-            <pre tabIndex={0}>
-                <code>
-                    {code.split('\n').map((line) => (
-                        <span key={line}>
-                            <Highlight line={line} />
-                            {'\n'}
-                        </span>
-                    ))}
-                </code>
-            </pre>
-        </div>
     );
 }

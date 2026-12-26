@@ -1,4 +1,3 @@
-import { Painting } from '@/components/painting';
 import { reportMetadata } from '@/lib/reports';
 import Link from 'next/link';
 
@@ -15,7 +14,6 @@ export default function CompatibilityPage() {
                         run.
                     </p>
                 </div>
-                <Painting name="bridge" />
             </header>
             <ul className="compatibility-navigation">
                 <li>
