@@ -1,5 +1,6 @@
 // Event-driven Node stream compatibility. Web Streams use their own implementation.
 import { primordials } from 'tuki:core/primordials';
+import { lazyModule } from 'tuki:core/lazy';
 import { EventEmitter } from 'node:events';
 import { StringDecoder } from 'node:string_decoder';
 import {
@@ -76,6 +77,9 @@ const {
 
 const Emitter = EventEmitter as any;
 const noop = () => {};
+const loadStreamUtilities = lazyModule<typeof import('tuki:node-stream/utilities')>(
+    'tuki:node-stream/utilities',
+);
 let byteHighWaterMark = 64 * 1024;
 let objectHighWaterMark = 16;
 
@@ -844,6 +848,9 @@ class ReadableImpl extends StreamImpl {
             if (destination === undefined || destination === record.destination) record.cleanup();
         }
         return this;
+    }
+    compose(stream, options?: any): Duplex {
+        return loadStreamUtilities().composeStreams([this, stream], options);
     }
     async *[SymbolAsyncIterator]() {
         let completed = false;

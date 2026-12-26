@@ -77,9 +77,12 @@ The `node-stream` descriptor is registered when both Node and Blob are enabled (
 on Web Streams). Embedders register `tuki_node::stream::init()` with `node`, `streams`, `blob`
 and `encoding`. See `js/stream/` for event-driven Readable, Writable, Duplex, Transform,
 PassThrough, callback and promise pipeline/finished, Web adapters and consumers. The
-implementation is a compatibility subset. Legacy callable constructors, writev batching,
-experimental iterable operators, compose, exact lifecycle ordering and full cancellation
-parity are not implemented. Web `finished()` observes completion without taking a lock.
+implementation is a compatibility subset. `stream.compose()` and
+`Readable.prototype.compose()` support Node and Web stream chains, iterable sources and
+async-generator transform stages. Function-based source and destination adapters, legacy
+callable constructors, writev batching, experimental iterable operators, exact lifecycle
+ordering and full cancellation parity remain unsupported. Web `finished()` observes
+completion without taking a lock.
 
 ### Upstream source notices
 
