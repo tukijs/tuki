@@ -5,11 +5,11 @@ Console formatting and output for the standard runtime.
 ## API
 
 The global `console` and the `node:console` module, adapted from Node's
-`lib/internal/console`. Like Node, the global console is a configurable, non-enumerable global property, its methods are bound own properties, and `node:console` exports the same object and its methods. Messages use `util.format()` placeholders (`%s`, `%d`, `%i`, `%f`, `%j`, `%o`, `%O`, `%c` and `%%`). Grouping, counters, timers, assertions, traces and `console.table()` follow Node 24. Timer and counter warnings go through `process.emitWarning()`, and `log`, `info`, `debug`, `warn` and `error` publish their arguments on the `console.*` diagnostics channels.
+`lib/internal/console`. Like Node, the global console is a configurable, non-enumerable global property, its methods are bound own properties, and `node:console` exports the same object and its methods. Messages use `util.format()` placeholders (`%s`, `%d`, `%i`, `%f`, `%j`, `%o`, `%O`, `%c` and `%%`). Grouping, counters, timers, assertions, traces and `console.table()` follow Node 24. Without Node, timer and counter warnings are written to the console. With the Node adapter, warnings go through `process.emitWarning()` and logging methods publish their arguments on the `console.*` diagnostics channels.
 
-The global console reads `_stdout` and `_stderr` lazily from `process.stdout` and `process.stderr`. Until a script reads those streams, it writes through a native operation, so plain console output does not create stream objects and still works without the Node Streams extension. Once the streams exist, the console writes through them whenever the difference is observable, such as a replaced `write` method or queued chunks.
+The global console writes through a native operation by default. The optional `node-console` adapter resolves Node's process streams lazily and writes through them when available.
 
-`new Console(stdout, stderr, ignoreErrors)` and `new Console(options)` write to Node writable streams and validate their options like Node. They accept the `stdout`, `stderr`, `ignoreErrors`, `colorMode`, `inspectOptions` and `groupIndentation` options. Like Node, a console that ignores errors still rethrows stack overflows from `write()`.
+`new Console(stdout, stderr, ignoreErrors)` and `new Console(options)` accept writable streams, objects with a callable `write()` method, or functions receiving newline-terminated strings. A callable `write()` takes precedence over a function sink. The constructor accepts the Node options `stdout`, `stderr`, `ignoreErrors`, `colorMode`, `inspectOptions` and `groupIndentation`. Like Node, a console that ignores errors still rethrows stack overflows from a writer.
 
 Differences from Node:
 
@@ -20,10 +20,10 @@ The extension also installs synchronous terminal dialogs: `alert(message)` waits
 
 ## Integration
 
-Runtime extension name: `console`. Required extensions: [`node`](../node).
+Runtime extension name: `console`. Required extensions: [`inspect`](../inspect).
 
 Included by the standard runtime through its `console` Cargo feature. Embedders using the minimal core builder must register `tuki_console::init()` and all required dependencies (including transitive ones).
 
-The TypeScript implementation uses Node inspection, color detection and diagnostics channels. A native `print` operation writes formatted lines to stdout or stderr while the process streams are unobserved, and `monotonicNow` provides the clock for `console.time()`. Console is not available in a minimal runtime unless installed.
+The standard builder installs the adapter when both the `console` and `node` features are enabled. Embedders assembling their own Node runtime can register `tuki_node::console::init()` alongside the two extensions. The `inspect` extension supplies shared formatting and argument validation. The native `print` operation writes to stdout or stderr, and `monotonicNow` provides the clock for `console.time()`.
 
 See [runtime extensions](../../apps/website/content/docs/extensions.mdx).

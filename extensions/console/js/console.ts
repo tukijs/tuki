@@ -2,14 +2,16 @@
 // and lib/internal/cli_table.js.
 // Copyright Node.js contributors. All rights reserved. MIT License.
 //
-// Like Node, the global console reads its streams lazily from process.stdout and
-// process.stderr. Until a script observes those streams, it writes through a native
-// operation instead, so console output does not create stream objects and still works in
-// builds without Node streams.
+// The console can write to either a stream-like sink or a function. Node-specific
+// process streams, colors, warnings and diagnostics are installed by an optional adapter.
 
-import { channel } from 'node:diagnostics_channel';
-import { formatWithOptions, inspect, types } from 'node:util';
-import { commonjsBuiltin } from 'tuki:core/ops';
+import {
+    formatWithOptions,
+    inspect,
+    getStringWidth,
+    previewIteratorEntries,
+} from 'tuki:inspect/inspect';
+import { types } from 'tuki:inspect/types';
 import { primordials } from 'tuki:core/primordials';
 import {
     codedError,
@@ -17,11 +19,7 @@ import {
     validateInteger,
     validateObject,
     validateOneOf,
-} from 'tuki:node/errors';
-import { getStringWidth, previewIteratorEntries } from 'tuki:node/inspect';
-import { consoleColorsEnabled } from 'tuki:node/ops';
-import { peekStdio, registerWarningWriter } from 'tuki:node/stdio-config';
-import { getColorDepth } from 'tuki:node/tty-color';
+} from 'tuki:inspect/errors';
 import { monotonicNow, print } from 'tuki:console/ops';
 
 const {
@@ -69,26 +67,51 @@ const {
     WeakMapPrototypeSet,
 } = primordials;
 
-let processModule: any;
-
-// Loaded on first use, so console output alone does not load the process module.
-function processObject() {
-    processModule ??= commonjsBuiltin('node:process').default;
-
-    return processModule;
-}
-
 const { captureStackTrace } = primordials.Error as ErrorConstructor & {
     captureStackTrace(target: object, constructor?: Function): void;
 };
 
 const { isMap, isMapIterator, isNativeError, isSet, isSetIterator, isTypedArray } = types;
 
-const onLog = channel('console.log');
-const onWarn = channel('console.warn');
-const onError = channel('console.error');
-const onInfo = channel('console.info');
-const onDebug = channel('console.debug');
+type Output = ((chunk: string) => unknown) | { write(chunk: string, callback?: Function): unknown };
+
+interface ConsoleHost {
+    stdout(): Output | undefined;
+    stderr(): Output | undefined;
+    shouldColorize(stream: Output, native: boolean): boolean;
+    emitWarning(message: string): void;
+    publish(name: string, args: unknown[]): void;
+    clear(stream: Output): void;
+}
+
+let host: ConsoleHost | undefined;
+
+const nativeStdout = (chunk: string) => print(chunk, false);
+const nativeStderr = (chunk: string) => print(chunk, true);
+
+export function configureConsole(adapter: ConsoleHost): void {
+    host = adapter;
+}
+
+function isWritable(output: any): boolean {
+    return typeof output?.write === 'function' || typeof output === 'function';
+}
+
+function hasErrorListeners(stream: any): boolean {
+    return (
+        typeof stream?.listenerCount === 'function' &&
+        typeof stream.once === 'function' &&
+        typeof stream.removeListener === 'function'
+    );
+}
+
+function emitWarning(instance: any, message: string): void {
+    if (host === undefined) {
+        instance.warn(message);
+    } else {
+        host.emitWarning(message);
+    }
+}
 
 const kMaxGroupIndentation = 1000;
 
@@ -109,14 +132,6 @@ const kGroupIndentationString = SymbolCtor('kGroupIndentationString');
 
 const optionsMap = new WeakMapCtor<object, Map<unknown, Record<string, unknown>>>();
 
-interface LazyStreams {
-    stdout: any;
-    stderr: any;
-}
-
-// The streams of consoles bound with kBindStreamsLazy, which can still write natively.
-const lazyStreams = new WeakMapCtor<object, LazyStreams>();
-
 function Console(options /* or: stdout, stderr, ignoreErrors = true */) {
     // We have to test new.target here to see if this function is called
     // with new, because we need to define a custom instanceof to accommodate
@@ -125,7 +140,7 @@ function Console(options /* or: stdout, stderr, ignoreErrors = true */) {
         return ReflectConstruct(Console, arguments);
     }
 
-    if (!options || typeof options.write === 'function') {
+    if (!options || isWritable(options)) {
         options = {
             stdout: options,
             stderr: arguments[1],
@@ -142,10 +157,10 @@ function Console(options /* or: stdout, stderr, ignoreErrors = true */) {
         groupIndentation,
     } = options;
 
-    if (!stdout || typeof stdout.write !== 'function') {
+    if (!isWritable(stdout)) {
         throw writableStreamError('stdout');
     }
-    if (!stderr || typeof stderr.write !== 'function') {
+    if (!isWritable(stderr)) {
         throw writableStreamError('stderr');
     }
 
@@ -247,62 +262,13 @@ function isStackOverflowError(error: unknown) {
     }
 }
 
-// Writing natively has the same effect as writing to an idle process stream whose write
-// method nobody replaced. Anything else, such as a hijacked write or queued chunks, is
-// observable, so the console then writes through the stream as Node does.
-function streamWriteIsUnobservable(stream: any) {
-    return (
-        !ObjectPrototypeHasOwnProperty(stream, 'write') &&
-        stream.writableLength === 0 &&
-        !stream.writableCorked &&
-        !stream.writableEnded &&
-        !stream.destroyed
-    );
-}
-
-// The stream a lazily bound console would write to, without creating the process stream.
-// Undefined means the console writes natively.
-function peekLazyStream(streams: LazyStreams, useStdout: boolean) {
-    const stream = useStdout ? streams.stdout : streams.stderr;
-
-    return stream || peekStdio(useStdout ? 1 : 2);
-}
-
-function writesNatively(console: object, useStdout: boolean) {
-    const streams = WeakMapPrototypeGet(lazyStreams, console);
-
-    if (streams === undefined) {
-        return false;
-    }
-
-    const stream = peekLazyStream(streams, useStdout);
-
-    if (stream === undefined) {
-        return true;
-    }
-
-    return stream === peekStdio(useStdout ? 1 : 2) && streamWriteIsUnobservable(stream);
-}
-
 function inspectStream(console: any, useStdout: boolean) {
-    const streams = WeakMapPrototypeGet(lazyStreams, console);
-
-    if (streams === undefined) {
-        return useStdout ? console._stdout : console._stderr;
-    }
-
-    return peekLazyStream(streams, useStdout);
+    return useStdout ? console._stdout : console._stderr;
 }
 
-// Follows shouldColorize() in Node's lib/internal/util/colors.js.
 function shouldColorize(stream: any) {
-    if (stream === undefined) {
-        // Native output follows the runtime's color decision for stdout.
-        return consoleColorsEnabled();
-    }
-
-    if (processObject().env.FORCE_COLOR !== undefined) {
-        return getColorDepth() > 2;
+    if (host !== undefined) {
+        return host.shouldColorize(stream, stream === nativeStdout || stream === nativeStderr);
     }
 
     return (
@@ -320,19 +286,17 @@ const prototypeInternals = {
         } as PropertyDescriptorMap);
     },
 
-    // Lazily load the stdout and stderr from an object so we don't
-    // create the stdio streams when they are not even accessed
+    // Resolve the optional host streams on first use. Do not cache the fallback
+    // function, since a host may register its stream factory during bootstrap.
     [kBindStreamsLazy](object) {
-        const streams: LazyStreams = { stdout: undefined, stderr: undefined };
-
-        WeakMapPrototypeSet(lazyStreams, this, streams);
+        const streams = { stdout: undefined, stderr: undefined };
         ObjectDefineProperties(this, {
             _stdout: {
                 __proto__: null,
                 enumerable: false,
                 configurable: true,
                 get() {
-                    return (streams.stdout ||= object.stdout);
+                    return (streams.stdout ||= object.stdout) ?? nativeStdout;
                 },
                 set(value) {
                     streams.stdout = value;
@@ -343,7 +307,7 @@ const prototypeInternals = {
                 enumerable: false,
                 configurable: true,
                 get() {
-                    return (streams.stderr ||= object.stderr);
+                    return (streams.stderr ||= object.stderr) ?? nativeStderr;
                 },
                 set(value) {
                     streams.stderr = value;
@@ -406,35 +370,37 @@ const prototypeInternals = {
             string = groupIndent + string;
         }
 
-        if (writesNatively(this, useStdout)) {
-            print(string, !useStdout);
-
-            return;
-        }
-
         const stream = useStdout ? this._stdout : this._stderr;
         const errorHandler = useStdout ? this._stdoutErrorHandler : this._stderrErrorHandler;
 
         string += '\n';
 
-        if (ignoreErrors === false) return stream.write(string);
+        if (ignoreErrors === false) {
+            const write = stream?.write;
+            if (typeof write === 'function') ReflectApply(write, stream, [string]);
+            else stream(string);
+            return;
+        }
 
-        // There may be an error occurring synchronously (e.g. for files or TTYs
-        // on POSIX systems) or asynchronously (e.g. pipes on POSIX systems), so
-        // handle both situations.
+        // A plain function or write-only object has no stream error events.
+        let handlesErrors = false;
         try {
-            // Add and later remove a noop error handler to catch synchronous
-            // errors.
-            if (stream.listenerCount('error') === 0) stream.once('error', noop);
+            const write = stream?.write;
+            const isStream = typeof write === 'function';
+            handlesErrors = isStream && hasErrorListeners(stream);
+            if (handlesErrors) {
+                if (stream.listenerCount('error') === 0) stream.once('error', noop);
 
-            stream.write(string, errorHandler);
+                ReflectApply(write, stream, [string, errorHandler]);
+            } else if (isStream) {
+                ReflectApply(write, stream, [string]);
+            } else {
+                stream(string);
+            }
         } catch (e) {
-            // Console is a debugging utility, so it swallowing errors is not
-            // desirable even in edge cases such as low stack space.
             if (isStackOverflowError(e)) throw e;
-            // Sorry, there's no proper way to pass along the error here.
         } finally {
-            stream.removeListener('error', noop);
+            if (handlesErrors) stream.removeListener('error', noop);
         }
     },
 
@@ -502,7 +468,7 @@ function createWriteErrorHandler(instance, streamSymbol) {
         // that was not already emitted (which happens when the _write callback
         // is invoked asynchronously).
         const stream = streamSymbol === kUseStdout ? instance._stdout : instance._stderr;
-        if (err !== null && !stream._writableState.errorEmitted) {
+        if (err != null && hasErrorListeners(stream) && !stream._writableState?.errorEmitted) {
             // If there was an error, it will be emitted on `stream` as
             // an `error` event. Adding a `once` listener will keep that error
             // from becoming an uncaught exception, but since the handler is
@@ -558,7 +524,7 @@ function formatTime(ms: number): string {
 function timeLogImpl(consoleRef, timesStore, implementation, label, args?) {
     const start = MapPrototypeGet(timesStore, label);
     if (start === undefined) {
-        processObject().emitWarning(`No such label '${label}' for ${implementation}`);
+        emitWarning(consoleRef, `No such label '${label}' for ${implementation}`);
         return;
     }
 
@@ -573,37 +539,27 @@ function timeLogImpl(consoleRef, timesStore, implementation, label, args?) {
 
 const consoleMethods = {
     log(...args) {
-        if (onLog.hasSubscribers) {
-            onLog.publish(args);
-        }
+        host?.publish('log', args);
         this[kWriteToConsole](kUseStdout, this[kFormatForStdout](args));
     },
 
     info(...args) {
-        if (onInfo.hasSubscribers) {
-            onInfo.publish(args);
-        }
+        host?.publish('info', args);
         this[kWriteToConsole](kUseStdout, this[kFormatForStdout](args));
     },
 
     debug(...args) {
-        if (onDebug.hasSubscribers) {
-            onDebug.publish(args);
-        }
+        host?.publish('debug', args);
         this[kWriteToConsole](kUseStdout, this[kFormatForStdout](args));
     },
 
     warn(...args) {
-        if (onWarn.hasSubscribers) {
-            onWarn.publish(args);
-        }
+        host?.publish('warn', args);
         this[kWriteToConsole](kUseStderr, this[kFormatForStderr](args));
     },
 
     error(...args) {
-        if (onError.hasSubscribers) {
-            onError.publish(args);
-        }
+        host?.publish('error', args);
         this[kWriteToConsole](kUseStderr, this[kFormatForStderr](args));
     },
 
@@ -624,7 +580,7 @@ const consoleMethods = {
         const timesStore = this._times;
 
         if (MapPrototypeHas(timesStore, logLabel)) {
-            processObject().emitWarning(`Label '${logLabel}' already exists for console.time()`);
+            emitWarning(this, `Label '${logLabel}' already exists for console.time()`);
             return;
         }
 
@@ -672,13 +628,11 @@ const consoleMethods = {
     clear() {
         const stdout = this._stdout;
 
-        // It only makes sense to clear if _stdout is a TTY. Without Node streams there is
-        // no stream to clear.
-        if (stdout?.isTTY && processObject().env.TERM !== 'dumb') {
-            // Loaded here to avoid loading readline when console is first loaded.
-            const { cursorTo, clearScreenDown } = commonjsBuiltin('node:readline') as any;
-            cursorTo(stdout, 0, 0);
-            clearScreenDown(stdout);
+        if (host !== undefined) {
+            host.clear(stdout);
+        } else if (stdout?.isTTY && typeof stdout.write === 'function') {
+            stdout.write('\x1b[1;1H');
+            stdout.write('\x1b[0J');
         }
     },
 
@@ -699,7 +653,7 @@ const consoleMethods = {
     countReset(label: unknown = 'default') {
         const counts = this[kCounts];
         if (!MapPrototypeHas(counts, label)) {
-            processObject().emitWarning(`Count for '${label}' does not exist`);
+            emitWarning(this, `Count for '${label}' does not exist`);
             return;
         }
         MapPrototypeDelete(counts, `${label}`);
@@ -987,15 +941,12 @@ const console = { __proto__: {} } as Record<PropertyKey, any>;
     // the global console instance.
     console.Console = Console;
 
-    // Reads the streams through the process object, so replacing process.stdout is seen.
-    registerWarningWriter(console.error);
-
     console[kBindStreamsLazy]({
         get stdout() {
-            return processObject().stdout;
+            return host?.stdout();
         },
         get stderr() {
-            return processObject().stderr;
+            return host?.stderr();
         },
     });
 }

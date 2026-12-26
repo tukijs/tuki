@@ -180,7 +180,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          for extension in webidl url events structured-clone crypto encoding timers node console fs test-extension; do
+          for extension in webidl url events structured-clone crypto encoding timers inspect node console fs test-extension; do
             cargo test -p "tuki-$extension" --no-fail-fast || status=1
             cargo clean -p "tuki-$extension" || status=1
           done
@@ -190,7 +190,7 @@ jobs:
         shell: bash
         run: |
           status=0
-          for features in webidl url url,node events structured-clone encoding timers node crypto crypto,node; do
+          for features in webidl url url,node events structured-clone encoding timers console node console,node crypto crypto,node; do
             cargo test -p tuki-runtime --no-default-features --features "$features" --no-fail-fast || status=1
             cargo clean -p tuki-runtime || status=1
             df -h .

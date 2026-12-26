@@ -8,7 +8,7 @@ The extension installs the `Buffer`, `process`, `global`, `Navigator` and `navig
 
 ## Integration
 
-Runtime extension name: `node`. Required extensions: [`encoding`](../encoding), [`webidl`](../webidl) and [`blob`](../blob).
+Runtime extension name: `node`. Required extensions: [`encoding`](../encoding), [`webidl`](../webidl), [`blob`](../blob), [`workers`](../workers), [`events`](../events), and [`inspect`](../inspect).
 
 Included by the standard runtime through its `node` Cargo feature. Embedders using the minimal core builder must register `tuki_node::init()` and all required dependencies (including transitive ones).
 
