@@ -15,7 +15,7 @@ import {
     isDisturbed,
     isDestroyed,
 } from 'tuki:node-stream/core';
-import { finished, pipeline } from 'tuki:node-stream/utilities';
+import { compose, finished, pipeline } from 'tuki:node-stream/utilities';
 import promises from 'node:stream/promises';
 
 export {
@@ -35,6 +35,7 @@ export {
     isDestroyed,
     finished,
     pipeline,
+    compose,
     promises,
 };
 export default primordials.ObjectAssign(Stream, {
@@ -54,5 +55,6 @@ export default primordials.ObjectAssign(Stream, {
     isDestroyed,
     finished,
     pipeline,
+    compose,
     promises,
 });

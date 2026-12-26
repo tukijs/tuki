@@ -1,7 +1,7 @@
 import { primordials } from 'tuki:core/primordials';
 import { queueNextTick } from 'tuki:node/ops';
 import { codedError, invalidArgType } from 'tuki:node/errors';
-import { Readable, Writable } from 'tuki:node-stream/core';
+import { Readable, Writable, Duplex } from 'tuki:node-stream/core';
 import { isReadableStream, isWritableStream, streamClosedPromise } from 'tuki:streams/private';
 
 import {
@@ -15,6 +15,7 @@ import {
 
 const {
     ArrayIsArray,
+    ArrayPrototypeIncludes,
     ArrayPrototypePush,
     ArrayPrototypeSlice,
     ArrayPrototypePop,
@@ -309,4 +310,144 @@ export function pipelinePromise(...args) {
         const { stages, options } = parseStages(args, true);
         startPipeline(stages, options, (error, value) => (error ? reject(error) : resolve(value)));
     });
+}
+
+export function compose(...streams) {
+    return composeStreams(streams);
+}
+
+function composeNodeStream(value, index) {
+    if (isNodeStream(value)) return value;
+    if (isReadableStream(value?.readable) && isWritableStream(value?.writable)) {
+        return Duplex.fromWeb(value);
+    }
+    if (isReadableStream(value)) return Readable.fromWeb(value);
+    if (isWritableStream(value)) return Writable.fromWeb(value);
+    if (index === 0 && iterable(value)) return Readable.from(value);
+    return value;
+}
+
+function isNodeStream(value) {
+    return typeof value?.pipe === 'function' && typeof value?.on === 'function';
+}
+
+function composeDuplex(head, tail, stages) {
+    const writable = typeof head?.write === 'function' && head.writable !== false;
+    const readable = typeof tail?.read === 'function' && tail.readable !== false;
+    let composed;
+    let pendingDrain;
+    let pendingFinish;
+
+    function onData(chunk) {
+        if (!composed.push(chunk)) tail.pause?.();
+    }
+    function onEnd() {
+        composed.push(null);
+    }
+    function onError(error) {
+        composed.destroy(error);
+    }
+    function detach() {
+        if (pendingDrain !== undefined) {
+            head.removeListener('drain', pendingDrain);
+            pendingDrain = undefined;
+        }
+        if (pendingFinish !== undefined) {
+            head.removeListener('finish', pendingFinish);
+            pendingFinish = undefined;
+        }
+        if (readable) {
+            tail.removeListener('data', onData);
+            tail.removeListener('end', onEnd);
+            tail.removeListener('error', onError);
+        }
+    }
+
+    composed = new Duplex({
+        readable,
+        writable,
+        read() {
+            tail.resume?.();
+        },
+        write(chunk, encoding, callback) {
+            if (!writable) {
+                callback(
+                    streamError('ERR_STREAM_CANNOT_PIPE', 'The composed stream is not writable'),
+                );
+                return;
+            }
+            if (head.write(chunk, encoding)) callback();
+            else {
+                pendingDrain = () => {
+                    pendingDrain = undefined;
+                    callback();
+                };
+                head.once('drain', pendingDrain);
+            }
+        },
+        final(callback) {
+            if (!writable || head.writableFinished) {
+                callback();
+                return;
+            }
+            pendingFinish = () => {
+                pendingFinish = undefined;
+                callback();
+            };
+            head.once('finish', pendingFinish);
+            head.end();
+        },
+        destroy(error, callback) {
+            detach();
+            for (let index = 0; index < stages.length; index++) {
+                const stage = stages[index];
+                if (typeof stage?.destroy === 'function' && !stage.destroyed) {
+                    stage.destroy(error);
+                }
+            }
+            callback(error);
+        },
+    });
+
+    if (readable) {
+        tail.on('data', onData);
+        tail.once('end', onEnd);
+        tail.once('error', onError);
+    }
+
+    return composed;
+}
+
+export function composeStreams(input, options?) {
+    if (!ArrayIsArray(input) || input.length === 0) {
+        throw streamError(
+            'ERR_MISSING_ARGS',
+            'The "streams" argument must contain at least one stream',
+        );
+    }
+
+    const stages = ArrayPrototypeSlice(input);
+    for (let index = 0; index < stages.length; index++) {
+        stages[index] = composeNodeStream(stages[index], index);
+    }
+
+    const head = stages[0];
+    if (!isNodeStream(head)) {
+        throw invalidArgType('streams[0]', 'a readable or writable stream', head);
+    }
+
+    let tail = head;
+    if (stages.length > 1) {
+        const args = ArrayPrototypeSlice(stages);
+        if (options !== undefined) ArrayPrototypePush(args, options);
+        ArrayPrototypePush(args, (error) => {
+            if (error !== undefined && error !== null) composed.destroy(error);
+        });
+        tail = ReflectApply(pipeline, undefined, args);
+        if (tail === undefined) tail = stages[stages.length - 1];
+    }
+
+    if (!ArrayPrototypeIncludes(stages, tail)) ArrayPrototypePush(stages, tail);
+    const composed = composeDuplex(head, tail, stages);
+    return composed;
 }

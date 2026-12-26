@@ -354,9 +354,11 @@ older subclasses that use `util.inherits()` and `Readable.call(this, options)` w
 streams also honor a replaced `open()` method, as graceful-fs uses.
 
 A Readable calls `_read()`, reads ahead to its high-water mark and emits `'data'`,
-`'readable'` and `'end'` in the same order as Node. Writev batching, compose, experimental
-operators, exact Writable and destruction event ordering and full cancellation parity remain
-incomplete.
+`'readable'` and `'end'` in the same order as Node. `stream.compose()` and
+`Readable.prototype.compose()` support Node and Web stream chains, iterable sources and
+async-generator transform stages. Function-based source and destination adapters, writev
+batching, experimental operators, exact Writable and destruction event ordering and full
+cancellation parity remain incomplete.
 
 ## Utilities and testing
 
