@@ -173,6 +173,7 @@ fn open_handle(vfs: Option<Arc<Vfs>>, path: &Path, flags: i32, mode: u32) -> FsR
 
 #[op]
 pub fn fd_open(ctx: Ctx<'_>, path: String, flags: i32, mode: u32) -> Result<u32> {
+    crate::ops::check_open_permissions(ctx, &path, flags, "fd_open")?;
     let table = table(ctx)?;
     let vfs = tuki_core::vfs::current(ctx)?;
     open_handle(vfs, Path::new(&path), flags, mode)
@@ -186,6 +187,7 @@ pub fn fd_open_async<'js>(
     flags: i32,
     mode: u32,
 ) -> Result<Promise<'js>> {
+    crate::ops::check_open_permissions(ctx, &path, flags, "fd_open_async")?;
     let table = table(ctx)?;
     let vfs = tuki_core::vfs::current(ctx)?;
     ops::spawn(ctx, async move {

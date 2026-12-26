@@ -146,6 +146,11 @@ fn wasi_new<'js>(
     stdout: u32,
     stderr: u32,
 ) -> Result<Value<'js>> {
+    use tuki_core::permissions::{PermissionKind, check_resource};
+    for [_, real] in preopens.as_chunks::<2>().0 {
+        check_resource(ctx, PermissionKind::Read, real, "WASI preopen")?;
+        check_resource(ctx, PermissionKind::Write, real, "WASI preopen")?;
+    }
     match Wasi::new(ctx, &args, &env, &preopens, [stdin, stdout, stderr]) {
         Ok(wasi) => NativeObject::new(ctx, wasi)?.into_js(ctx),
         Err(errno) => Ok(ctx.number(f64::from(errno))),

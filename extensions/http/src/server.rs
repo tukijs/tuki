@@ -487,6 +487,7 @@ pub fn server_bind<'js>(
     } else {
         None
     };
+    tuki_core::permissions::check_net(ctx, &hostname, port, "server_bind")?;
     let listener = StdListener::bind((hostname.as_str(), port))
         .map_err(|error| Error::message(error.to_string()))?;
     listener

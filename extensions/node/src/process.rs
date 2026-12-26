@@ -180,6 +180,82 @@ pub fn process_config(ctx: Ctx<'_>) -> Result<Object<'_>> {
 }
 
 #[tuki_core::op]
+pub fn process_permissions_enabled(ctx: Ctx<'_>) -> Result<bool> {
+    Ok(tuki_core::permissions::current(ctx)?.is_enabled())
+}
+
+#[tuki_core::op]
+pub fn process_env_allowed(ctx: Ctx<'_>, name: String) -> Result<bool> {
+    use tuki_core::permissions::{PermissionDescriptor, PermissionKind, current};
+    let container = current(ctx)?;
+    if container.allows_all(PermissionKind::Env) {
+        return Ok(true);
+    }
+    Ok(PermissionDescriptor::new(PermissionKind::Env, &name)
+        .is_ok_and(|descriptor| container.query(&descriptor).granted()))
+}
+
+#[tuki_core::op(permissions(env(name)))]
+pub fn process_check_env(name: String) {
+    let _ = name;
+}
+
+fn node_scope(scope: &str) -> &'static [tuki_core::permissions::PermissionKind] {
+    use tuki_core::permissions::PermissionKind::*;
+    match scope {
+        "fs" => &[Read, Write],
+        "fs.read" => &[Read],
+        "fs.write" => &[Write],
+        "child" => &[Run],
+        "worker" => &[Worker],
+        "addons" => &[Addons],
+        "ffi" => &[Ffi],
+        "net" => &[Net],
+        "inspector" => &[Inspector],
+        _ => &[],
+    }
+}
+
+#[tuki_core::op]
+pub fn process_permission_has(
+    ctx: Ctx<'_>,
+    scope: String,
+    resource: tuki_core::values::Opt<String>,
+) -> Result<bool> {
+    use tuki_core::permissions::{PermissionDescriptor, current};
+    let container = current(ctx)?;
+    let kinds = node_scope(&scope);
+    if kinds.is_empty() {
+        return Ok(false);
+    }
+    Ok(kinds.iter().all(|kind| {
+        let descriptor = match resource.0.as_deref() {
+            Some(resource) => PermissionDescriptor::new(*kind, resource),
+            None => Ok(PermissionDescriptor::category(*kind)),
+        };
+        descriptor.is_ok_and(|descriptor| container.query(&descriptor).granted())
+    }))
+}
+
+#[tuki_core::op]
+pub fn process_permission_drop(
+    ctx: Ctx<'_>,
+    scope: String,
+    resource: tuki_core::values::Opt<String>,
+) -> Result<()> {
+    use tuki_core::permissions::{PermissionDescriptor, current};
+    let container = current(ctx)?;
+    for kind in node_scope(&scope) {
+        let descriptor = match resource.0.as_deref() {
+            Some(resource) => PermissionDescriptor::new(*kind, resource)?,
+            None => PermissionDescriptor::category(*kind),
+        };
+        container.drop_permission(&descriptor);
+    }
+    Ok(())
+}
+
+#[tuki_core::op]
 pub fn process_dlopen<'js>(ctx: Ctx<'js>, module: Object<'js>, filename: String) -> Result<()> {
     let exports: tuki_core::values::Value<'js> = module.get("exports")?;
     let exports = tuki_core::ops::load_native_addon(ctx, std::path::Path::new(&filename), exports)?;

@@ -157,7 +157,7 @@ fn watch_error(error: notify::Error, path: &str) -> FsError {
 }
 
 /// Start watching `path` and return the subscription id.
-#[op]
+#[op(permissions(read(path)))]
 pub fn fs_watch_start(
     ctx: Ctx<'_>,
     path: String,

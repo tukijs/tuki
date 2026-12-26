@@ -500,6 +500,7 @@ pub struct WorkerLaunch {
     pub classic: bool,
     /// Node's `resourceLimits`, reported to the worker but not enforced.
     pub resource_limits: Option<Vec<f64>>,
+    pub permissions: Option<String>,
 }
 
 pub struct WorkerContext {
@@ -515,9 +516,15 @@ pub struct WorkerContext {
     sloppy_imports: bool,
     tsconfig_path: Option<PathBuf>,
     vfs: Option<Arc<tuki_core::vfs::Vfs>>,
+    permissions: tuki_core::permissions::PermissionsContainer,
 }
 
 impl WorkerContext {
+    /// The policy derived from the spawning runtime.
+    pub fn permissions(&self) -> tuki_core::permissions::PermissionsContainer {
+        self.permissions.clone()
+    }
+
     /// The parent runtime's embedded filesystem. Workers of a standalone executable
     /// load their modules from it.
     pub fn vfs(&self) -> Option<Arc<tuki_core::vfs::Vfs>> {
@@ -885,6 +892,7 @@ pub fn worker_spawn_web(
     entry: String,
     name: String,
     classic: bool,
+    permissions: Option<String>,
 ) -> Result<Vec<u32>> {
     spawn_worker(
         ctx,
@@ -895,11 +903,100 @@ pub fn worker_spawn_web(
             web: true,
             classic,
             resource_limits: None,
+            permissions,
         },
         ctx.undefined(),
         &[],
         None,
     )
+}
+
+fn worker_permissions(
+    ctx: Ctx<'_>,
+    json: Option<&str>,
+) -> Result<tuki_core::permissions::PermissionsContainer> {
+    use serde_json::Value as Json;
+    use tuki_core::permissions::{
+        PermissionDescriptor, PermissionKind, PermissionsBuilder, PermissionsContainer,
+    };
+    let parent = tuki_core::permissions::current(ctx)?;
+    let Some(json) = json else {
+        return Ok(parent.inherit());
+    };
+    let config: Json =
+        serde_json::from_str(json).map_err(|error| Error::type_error(error.to_string()))?;
+    let mut builder = PermissionsContainer::builder();
+
+    fn scope(
+        mut builder: PermissionsBuilder,
+        kind: PermissionKind,
+        value: &Json,
+        deny: bool,
+    ) -> Result<PermissionsBuilder> {
+        let add = |builder: PermissionsBuilder, descriptor| {
+            if deny {
+                builder.deny(descriptor)
+            } else {
+                builder.allow(descriptor)
+            }
+        };
+        match value {
+            Json::Bool(true) => builder = add(builder, PermissionDescriptor::category(kind)),
+            Json::Bool(false) => {}
+            Json::Array(values) => {
+                for value in values {
+                    let value = value.as_str().ok_or_else(|| {
+                        Error::type_error("Expected a permission resource string")
+                    })?;
+                    let descriptor = PermissionDescriptor::new(kind, value)
+                        .map_err(|error| Error::type_error(error.to_string()))?;
+                    builder = add(builder, descriptor);
+                }
+            }
+            _ => return Err(Error::type_error("Expected a permission boolean or array")),
+        }
+        Ok(builder)
+    }
+
+    match config {
+        Json::String(name) if name == "inherit" => return Ok(parent.inherit()),
+        Json::String(name) if name == "none" => {}
+        Json::Object(rules) => {
+            for (name, value) in rules {
+                let kind = PermissionKind::from_name(&name).ok_or_else(|| {
+                    Error::type_error(format!("Unknown worker permission: {name}"))
+                })?;
+                match value {
+                    Json::Bool(false) => {
+                        builder = builder.deny(PermissionDescriptor::category(kind))
+                    }
+                    Json::Object(rule) => {
+                        for (key, scope_value) in rule {
+                            let deny = match key.as_str() {
+                                "allow" => false,
+                                "deny" => true,
+                                _ => {
+                                    return Err(Error::type_error(format!(
+                                        "Unknown worker permission option: {key}"
+                                    )));
+                                }
+                            };
+                            builder = scope(builder, kind, &scope_value, deny)?;
+                        }
+                    }
+                    value => builder = scope(builder, kind, &value, false)?,
+                }
+            }
+        }
+        _ => {
+            return Err(Error::type_error(
+                "Expected 'inherit', 'none' or worker permissions",
+            ));
+        }
+    }
+    builder
+        .build_child(&parent)
+        .map_err(|error| Error::message(error.to_string()).with_code("ERR_ACCESS_DENIED"))
 }
 
 /// Start a worker. `transfer` lists the MessagePort ids that `data` moves to it.
@@ -910,6 +1007,11 @@ pub fn spawn_worker<'js>(
     transfer: &[u32],
     initial: WorkerInitialState,
 ) -> Result<Vec<u32>> {
+    tuki_core::permissions::check_category(
+        ctx,
+        tuki_core::permissions::PermissionKind::Worker,
+        "Worker",
+    )?;
     let WorkerLaunch {
         entry,
         eval,
@@ -917,7 +1019,9 @@ pub fn spawn_worker<'js>(
         web,
         classic,
         resource_limits,
+        permissions,
     } = launch;
+    let permissions = worker_permissions(ctx, permissions.as_deref())?;
     let data = Arc::new(serialize_transfer(ctx, &data, transfer, None)?);
     let factory = state::with_state(ctx, |state| {
         state
@@ -947,6 +1051,7 @@ pub fn spawn_worker<'js>(
         sloppy_imports,
         tsconfig_path,
         vfs,
+        permissions,
     };
     let control = Arc::new(Control::default());
     let stop = control.clone();

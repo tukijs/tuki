@@ -34,6 +34,7 @@ wasm = ["dep:tuki-wasm", "encoding", "tuki-node?/wasi"]
 
 [dependencies]
 tuki-core = { path = "../tuki-core", default-features = false }
+tuki-runtime-api = { path = "../../extensions/runtime" }
 tuki-console = { path = "../../extensions/console", optional = true }
 tuki-inspect = { path = "../../extensions/inspect", optional = true }
 tuki-crypto = { path = "../../extensions/crypto", optional = true }

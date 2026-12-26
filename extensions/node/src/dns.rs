@@ -36,7 +36,7 @@ fn dns_ip_family(value: String) -> u32 {
         Err(_) => 0,
     }
 }
-#[op]
+#[op(permissions(net(host)))]
 fn dns_lookup<'js>(ctx: Ctx<'js>, host: String, family: u32, hints: i32) -> Result<Promise<'js>> {
     ops::spawn(ctx, async move {
         let result = tokio::task::spawn_blocking(move || {
@@ -61,6 +61,7 @@ fn dns_lookup_service<'js>(ctx: Ctx<'js>, address: String, port: u32) -> Result<
         .parse::<IpAddr>()
         .map_err(|_| Error::type_error("Invalid IP address"))?;
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &address, port, "dns_lookup_service")?;
     ops::spawn(ctx, async move {
         let result = tokio::task::spawn_blocking(move || platform::lookup_service(ip, port)).await;
         Ok::<_, String>(outcome(match result {
@@ -99,6 +100,20 @@ fn dns_query<'js>(
         .iter()
         .map(|s| wire::server(s).ok_or_else(|| Error::type_error("Invalid DNS server")))
         .collect::<Result<Vec<_>>>()?;
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Net,
+        &host,
+        "dns_query",
+    )?;
+    for server in &servers {
+        tuki_core::permissions::check_net(
+            ctx,
+            &server.ip().to_string(),
+            server.port(),
+            "dns_query",
+        )?;
+    }
     let local4 = local4.parse::<IpAddr>().ok();
     let local6 = local6.parse::<IpAddr>().ok();
     let (tx, mut rx) = watch::channel(false);

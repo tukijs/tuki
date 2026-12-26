@@ -128,12 +128,43 @@ fn read_file(vfs: Option<&Vfs>, path: &str, flags: i32) -> FsResult<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Check all capabilities granted by open flags. A nominal read may truncate a
+/// file and a nominal write may open a descriptor for reading.
+pub(crate) fn check_open_permissions(
+    ctx: Ctx<'_>,
+    path: &str,
+    flags: i32,
+    api: &str,
+) -> Result<()> {
+    use tuki_core::permissions::{PermissionKind, check_resource};
+    #[cfg(unix)]
+    let reads = flags & libc::O_ACCMODE != libc::O_WRONLY;
+    #[cfg(windows)]
+    let reads = flags & 3 != 1;
+    #[cfg(not(any(unix, windows)))]
+    let reads = true;
+    if reads {
+        check_resource(ctx, PermissionKind::Read, path, api)?;
+    }
+    if embedded::writes(flags) {
+        check_resource(ctx, PermissionKind::Write, path, api)?;
+    }
+    Ok(())
+}
+
 fn join_error(error: tokio::task::JoinError) -> String {
     error.to_string()
 }
 
 #[op]
 pub fn read_file_sync<'js>(ctx: Ctx<'js>, path: String, flags: i32) -> Result<Value<'js>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "read_file_sync",
+    )?;
+    check_open_permissions(ctx, &path, flags, "read_file_sync")?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     match read_file(vfs.as_deref(), &path, flags) {
@@ -144,6 +175,13 @@ pub fn read_file_sync<'js>(ctx: Ctx<'js>, path: String, flags: i32) -> Result<Va
 
 #[op]
 pub fn read_file_async<'js>(ctx: Ctx<'js>, path: String, flags: i32) -> Result<Promise<'js>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "read_file_async",
+    )?;
+    check_open_permissions(ctx, &path, flags, "read_file_async")?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {
@@ -163,6 +201,13 @@ pub fn write_file_sync<'js>(
     flags: i32,
     mode: u32,
 ) -> Result<()> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Write,
+        &path,
+        "write_file_sync",
+    )?;
+    check_open_permissions(ctx, &path, flags, "write_file_sync")?;
     let vfs = tuki_core::vfs::current(ctx)?;
     // SAFETY: The private wrapper snapshots shared inputs. Only Rust filesystem
     // work runs while the rooted bytes are borrowed.
@@ -183,6 +228,13 @@ pub fn write_file_async<'js>(
     flags: i32,
     mode: u32,
 ) -> Result<Promise<'js>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Write,
+        &path,
+        "write_file_async",
+    )?;
+    check_open_permissions(ctx, &path, flags, "write_file_async")?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {

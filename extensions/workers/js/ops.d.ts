@@ -44,5 +44,10 @@ declare module 'tuki:workers/ops' {
     export function workerTerminate(id: number): void;
     export function workerScopePort(): number | undefined;
     export function workerScopeClose(): never;
-    export function workerSpawnWeb(entry: string, name: string, classic: boolean): [number, number];
+    export function workerSpawnWeb(
+        entry: string,
+        name: string,
+        classic: boolean,
+        permissions: string | undefined,
+    ): [number, number];
 }

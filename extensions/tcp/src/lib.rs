@@ -221,6 +221,7 @@ fn bind_addresses(
 #[op]
 fn tcp_bind<'js>(ctx: Ctx<'js>, hostname: String, port: u32) -> Result<Value<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &hostname, port, "tcp_bind")?;
     // DNS for a bind hostname may block, just as in tuki:http. Node's
     // asynchronous listener API uses tcp_bind_options instead.
     let result = (hostname.as_str(), port)
@@ -232,6 +233,7 @@ fn tcp_bind<'js>(ctx: Ctx<'js>, hostname: String, port: u32) -> Result<Value<'js
 #[op]
 fn tcp_connect<'js>(ctx: Ctx<'js>, hostname: String, port: u32) -> Result<Promise<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &hostname, port, "tcp_connect")?;
     let cache = tuki_core::dns_cache::cache(ctx)?;
     ops::spawn(ctx, async move {
         let result = async {
@@ -358,6 +360,7 @@ fn tcp_connect_start<'js>(
     attempt_timeout_ms: u32,
 ) -> Result<Value<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &hostname, port, "tcp_connect_start")?;
     let local_port =
         u16::try_from(local_port).map_err(|_| Error::range_error("Invalid local port"))?;
     let cache = tuki_core::dns_cache::cache(ctx)?;
@@ -407,6 +410,7 @@ fn tcp_bind_options<'js>(
     reuse_port: bool,
 ) -> Result<Promise<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &hostname, port, "tcp_bind_options")?;
     ops::spawn(ctx, async move {
         let result = async {
             let addresses = tokio::net::lookup_host((hostname.as_str(), port)).await?;
@@ -997,7 +1001,7 @@ fn tcp_keep_alive<'js>(
     Io(result.map(|_| true)).into_js(ctx)
 }
 
-#[op]
+#[op(permissions(net))]
 fn tcp_bind_path<'js>(
     ctx: Ctx<'js>,
     path: String,
@@ -1011,7 +1015,7 @@ fn tcp_bind_path<'js>(
     })
 }
 
-#[op]
+#[op(permissions(net))]
 fn tcp_connect_path_start<'js>(
     ctx: Ctx<'js>,
     path: String,

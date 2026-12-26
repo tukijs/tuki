@@ -27,6 +27,7 @@ use crate::{
         source::{self, ModuleSource, SourceMetadata, SourceOrigin},
         source_map::{self, SourceMapState},
     },
+    permissions::PermissionsContainer,
     state::State,
     types::Result,
     values::{self, Ctx, Function, IntoJs, Object, Persistent, Promise, Uint8Array},
@@ -78,7 +79,8 @@ impl Tuki {
     fn construct(builder: RuntimeBuilder) -> Result<Self> {
         let RuntimeBuilder {
             extensions,
-            state: initial_state,
+            state: mut initial_state,
+            permissions,
             package_resolution,
             sloppy_imports,
             tsconfig_path,
@@ -103,6 +105,7 @@ impl Tuki {
         )?);
         let event_loop = EventLoop::new();
         let source_maps = source_map::new_state();
+        initial_state.insert_initial(permissions);
         let state = Rc::new(initial_state);
 
         HostState::set_services(
@@ -653,6 +656,7 @@ impl Drop for Tuki {
 pub struct RuntimeBuilder {
     extensions: Vec<Extension>,
     state: State,
+    permissions: PermissionsContainer,
     package_resolution: bool,
     sloppy_imports: bool,
     tsconfig_path: Option<PathBuf>,
@@ -703,6 +707,13 @@ impl RuntimeBuilder {
     pub fn tsconfig_path(mut self, path: Option<PathBuf>) -> Self {
         self.tsconfig_path = path;
 
+        self
+    }
+
+    /// Set the host-controlled capability policy for this runtime. Extensions
+    /// must consult the container for every capability they expose.
+    pub fn permissions(mut self, permissions: PermissionsContainer) -> Self {
+        self.permissions = permissions;
         self
     }
 

@@ -1,5 +1,10 @@
 import {
     processConfig,
+    processPermissionsEnabled,
+    processPermissionHas,
+    processPermissionDrop,
+    processCheckEnv,
+    processEnvAllowed,
     parseEnvEntries,
     readEnvFile,
     processCwd,
@@ -54,6 +59,7 @@ const {
     TypeError,
     ArrayIsArray,
     ArrayPrototypeIncludes,
+    ArrayPrototypePush,
     JSONStringify,
     MapPrototypeDelete,
     MapPrototypeGet,
@@ -74,6 +80,7 @@ const {
     ReflectGet,
     ReflectGetOwnPropertyDescriptor,
     ReflectHas,
+    ReflectOwnKeys,
     StringPrototypeToUpperCase,
     StringPrototypeStartsWith,
     StringPrototypeTrimEnd,
@@ -203,20 +210,25 @@ function createEnv(entries: [string, string][]) {
         define(entries[index][0], entries[index][1]);
     }
 
-    return new Proxy(target, {
-        get(target, property) {
+    const restricted = processPermissionsEnabled();
+    const handlers: ProxyHandler<Record<string, string>> = {
+        get(target, property, receiver) {
             if (typeof property === 'symbol') {
-                return ReflectGet(target, property);
+                return ReflectGet(target, property, receiver);
             }
 
-            return ReflectGet(target, key(property));
+            if (restricted) processCheckEnv(property);
+            return ReflectGet(target, key(property), receiver);
         },
 
         has(target, property) {
+            if (restricted && typeof property === 'string') processCheckEnv(property);
             return ReflectHas(target, key(property));
         },
 
         getOwnPropertyDescriptor(target, property) {
+            if (restricted && typeof property === 'string' && !processEnvAllowed(property))
+                return undefined;
             return ReflectGetOwnPropertyDescriptor(target, key(property));
         },
 
@@ -225,6 +237,7 @@ function createEnv(entries: [string, string][]) {
                 throw new TypeError('Cannot convert a Symbol value to a string');
             }
 
+            if (restricted) processCheckEnv(property);
             return define(property, String(value));
         },
 
@@ -243,10 +256,12 @@ function createEnv(entries: [string, string][]) {
                 throw new TypeError('Cannot convert a Symbol value to a string');
             }
 
+            if (restricted) processCheckEnv(property);
             return define(property, String(descriptor.value));
         },
 
         deleteProperty(target, property) {
+            if (restricted && typeof property === 'string') processCheckEnv(property);
             const name = key(property);
 
             if (names !== undefined && typeof name === 'string') {
@@ -257,7 +272,27 @@ function createEnv(entries: [string, string][]) {
 
             return true;
         },
-    });
+    };
+
+    if (restricted) {
+        ObjectDefineProperty(handlers, 'ownKeys', {
+            value(target: Record<string, string>) {
+                const keys = ReflectOwnKeys(target);
+                const visible: (string | symbol)[] = [];
+                for (let i = 0; i < keys.length; i++) {
+                    const key = keys[i];
+                    if (typeof key !== 'string' || processEnvAllowed(key))
+                        ArrayPrototypePush(visible, key);
+                }
+                return visible;
+            },
+        });
+        // Hidden configurable keys cannot be omitted from ownKeys once the
+        // underlying target becomes non-extensible.
+        ObjectDefineProperty(handlers, 'preventExtensions', { value: () => false });
+    }
+
+    return new Proxy(target, handlers);
 }
 
 export const argv = nativeConfig.argv;
@@ -962,6 +997,21 @@ defineReadOnly('versions', versions);
 defineReadOnly('release', release);
 defineReadOnly('features', features);
 defineReadOnly('config', config);
+if (processPermissionsEnabled()) {
+    ObjectDefineProperty(process, 'permission', {
+        value: primordials.ObjectFreeze({
+            has(scope: string, resource?: string): boolean {
+                return processPermissionHas(scope, resource);
+            },
+            drop(scope: string, resource?: string): void {
+                processPermissionDrop(scope, resource);
+            },
+        }),
+        writable: false,
+        enumerable: true,
+        configurable: false,
+    });
+}
 
 ObjectDefineProperty(process, 'domain', {
     get: activeDomain,

@@ -190,6 +190,7 @@ export class Worker extends Emitter {
             execArgv,
             this.#resourceLimits,
             transfer.ids,
+            primordials.JSONStringify(options.unstable_permissions),
         );
         const id = spawned[0];
         const thread = spawned[1];

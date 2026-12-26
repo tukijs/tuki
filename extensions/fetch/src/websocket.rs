@@ -415,6 +415,18 @@ pub fn websocket_connect<'js>(
     let mut request = url
         .into_client_request()
         .map_err(|e| Error::type_error(e.to_string()))?;
+    let uri = request.uri();
+    let host = uri
+        .host()
+        .ok_or_else(|| Error::type_error("Missing WebSocket host"))?;
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("wss") {
+            443
+        } else {
+            80
+        });
+    tuki_core::permissions::check_net(ctx, host, port, "WebSocket")?;
     request.headers_mut().insert(
         "origin",
         "null"

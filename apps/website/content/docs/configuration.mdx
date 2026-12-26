@@ -91,6 +91,54 @@ option next to it.
 
 See [getting started](/docs/getting-started#command-line-arguments) for what the options do.
 
+## Permissions
+
+The permission model is experimental. Without permission flags or a `permissions` section,
+Tuki runs unrestricted. A policy applies only to native operations that check it; it is not
+a sandbox for untrusted code.
+
+```jsonc
+{
+    "permissions": {
+        "read": {
+            "allow": ["./data"],
+            "deny": ["./data/secrets"],
+        },
+        "write": ["./output"],
+        "net": ["api.example.com:443"],
+        "ffi": false,
+        "addons": false,
+        "prompt": false,
+    },
+}
+```
+
+Each category accepts a boolean, a list of resources, or an object with `allow` and `deny`
+rules. Explicit denials take precedence over grants, including those on the command line.
+File paths in this section are relative to the configuration file.
+
+Use `-P` to enable prompting, `-A` to grant all categories, `--deny-all` to refuse them all,
+and `--no-prompt` to disable interactive prompts. A category flag accepts no value to
+select the entire category, or an equals-separated resource list such as
+`--allow-net=api.example.com:443,localhost:3000`. Flags can be repeated.
+
+The runtime module exposes the host policy:
+
+```ts
+import Tuki from 'tuki:runtime';
+
+const status = await Tuki.permissions.query({ name: 'net', host: 'api.example.com:443' });
+console.log(status.state);
+```
+
+Queries never prompt. Requests can prompt through the host, and revocation removes
+grants without removing explicit denials. The current API returns status snapshots.
+CommonJS and ES module loading remain independent of filesystem read permission.
+Use `--no-config` when running code whose configuration you do not trust.
+
+Permission policies are not supported with `--watch` or `tuki compile` yet. Native
+addons and subprocesses can execute outside the JavaScript permission model.
+
 ## Compile settings
 
 The `compile` section sets the options of [`tuki compile`](/docs/compile).

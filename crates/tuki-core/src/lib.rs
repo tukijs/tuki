@@ -15,6 +15,7 @@ pub mod extension;
 pub mod module_loader;
 pub mod ops;
 pub mod paths;
+pub mod permissions;
 pub mod realms;
 pub mod repl;
 pub mod runtime;

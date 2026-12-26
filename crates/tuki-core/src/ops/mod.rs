@@ -168,6 +168,15 @@ pub fn load_native_addon<'js>(
             })
     })?;
 
+    use crate::permissions::{PermissionKind, check_resource, current};
+    if !current(ctx)?.allows_all(PermissionKind::Addons) {
+        let path = path.to_str().ok_or_else(|| {
+            crate::values::Error::message("Cannot authorize a non-Unicode addon path")
+                .with_code("ERR_ACCESS_DENIED")
+        })?;
+        check_resource(ctx, PermissionKind::Addons, path, "native addon loading")?;
+    }
+
     // The operating system loads libraries from files, so an embedded addon is
     // copied to the host first.
     let extracted = match crate::vfs::current(ctx)? {

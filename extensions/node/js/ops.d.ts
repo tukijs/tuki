@@ -11,6 +11,7 @@ declare module 'tuki:node/ops' {
         execArgv: string[] | undefined,
         resourceLimits: number[] | undefined,
         transfer: number[],
+        permissions: string | undefined,
     ): [number, number];
     export function consoleColorsEnabled(): boolean;
     export function utilSystemErrors(): any[];
@@ -36,6 +37,11 @@ declare module 'tuki:node/ops' {
     }
 
     export function processConfig(): ProcessConfig;
+    export function processPermissionsEnabled(): boolean;
+    export function processPermissionHas(scope: string, resource?: string): boolean;
+    export function processPermissionDrop(scope: string, resource?: string): void;
+    export function processCheckEnv(name: string): void;
+    export function processEnvAllowed(name: string): boolean;
     export function parseEnvEntries(content: string): string[];
     export function readEnvFile(path: string): string;
     export function navigatorIdentity(): [string, string, string];

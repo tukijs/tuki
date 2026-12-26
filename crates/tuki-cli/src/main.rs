@@ -7,6 +7,7 @@ use std::{
 mod compile;
 mod config;
 mod panic;
+mod permissions;
 mod release;
 mod scripts;
 mod standalone;
@@ -30,6 +31,9 @@ use tuki_runtime::{
 struct Cli {
     #[command(flatten)]
     runtime: RuntimeFlags,
+
+    #[command(flatten)]
+    permission_flags: permissions::PermissionFlags,
 
     /// Read settings from this file instead of the nearest tuki.json or tuki.jsonc
     #[arg(long, value_name = "FILE", conflicts_with = "no_config")]
@@ -420,8 +424,14 @@ async fn evaluate_inline(
 
 /// Run the entrypoint and return its exit code. The runtime is dropped before the
 /// caller exits, so retained JavaScript values are released first.
-async fn run(cli: &Cli, file_env: &[(String, String)], exec_argv: Vec<String>) -> i32 {
+async fn run(
+    cli: &Cli,
+    file_env: &[(String, String)],
+    exec_argv: Vec<String>,
+    policy: tuki_runtime::permissions::PermissionsContainer,
+) -> i32 {
     let mut tuki = match tuki_runtime::builder()
+        .permissions(policy)
         .state(process_config(cli, file_env, exec_argv))
         .state(ProcessSignalEvents)
         .state(ProcessUmask)
@@ -560,14 +570,39 @@ fn main() {
     if !cli.args.is_empty() {
         cli.file = Some(cli.args.remove(0));
     }
-    match config::load(&config::Selection::new(
+    let config = match config::load(&config::Selection::new(
         cli.config.as_deref(),
         cli.no_config,
     )) {
-        Ok(Some(config)) => cli.runtime.apply(&config),
-        Ok(None) => {}
+        Ok(config) => config,
         Err(error) => {
             eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    if let Some(config) = &config {
+        cli.runtime.apply(config);
+    }
+    let policy = match cli
+        .permission_flags
+        .build(config.as_ref().and_then(|config| {
+            config
+                .permissions
+                .as_ref()
+                .map(|policy| (policy, config.directory()))
+        })) {
+        Ok(policy) => policy,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    if policy.is_enabled() {
+        // Draft implementation: remove this warning only after complete native
+        // capability coverage has been reviewed.
+        eprintln!("Warning: permission enforcement is experimental and incomplete.");
+        if cli.watch {
+            eprintln!("--watch is not supported with permissions yet");
             std::process::exit(1);
         }
     }
@@ -621,7 +656,7 @@ fn main() {
         .enable_all()
         .build();
     let code = match runtime {
-        Ok(runtime) => runtime.block_on(run(&cli, &file_env, runtime_args(&cli, &matches))),
+        Ok(runtime) => runtime.block_on(run(&cli, &file_env, runtime_args(&cli, &matches), policy)),
         Err(err) => {
             eprintln!("Failed to start the async runtime: {err}");
             1

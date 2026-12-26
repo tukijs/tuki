@@ -912,6 +912,48 @@ fn execute(
     }
 }
 
+fn check_path_permissions(
+    ctx: Ctx<'_>,
+    operation: u32,
+    path: &str,
+    dest: &str,
+    mode: u32,
+) -> Result<()> {
+    use tuki_core::permissions::{PermissionKind::*, check_resource};
+    let check = |kind, path| check_resource(ctx, kind, path, "fs");
+    match operation {
+        STAT | LSTAT | READDIR | REALPATH | READLINK => check(Read, path),
+        ACCESS => {
+            check(Read, path)?;
+            if mode & 2 != 0 {
+                check(Write, path)?;
+            }
+            Ok(())
+        }
+        COPYFILE | LINK => {
+            check(Read, path)?;
+            check(Write, dest)
+        }
+        RENAME => {
+            check(Read, path)?;
+            check(Write, path)?;
+            check(Write, dest)
+        }
+        SYMLINK => check(Write, dest),
+        MKDTEMP => {
+            // The generated directory is a sibling of the prefix.
+            let parent = Path::new(path)
+                .parent()
+                .and_then(Path::to_str)
+                .filter(|path| !path.is_empty())
+                .unwrap_or(".");
+            check(Write, parent)
+        }
+        MKDIR | UNLINK | RMDIR | RM | TRUNCATE | CHMOD | CHOWN => check(Write, path),
+        _ => Ok(()),
+    }
+}
+
 #[op]
 pub fn path_sync<'js>(
     ctx: Ctx<'js>,
@@ -922,6 +964,7 @@ pub fn path_sync<'js>(
     mode: u32,
     length: f64,
 ) -> Result<Value<'js>> {
+    check_path_permissions(ctx, operation, &path, &dest, mode)?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     match execute(vfs.as_deref(), operation, &path, &dest, flags, mode, length) {
@@ -940,6 +983,7 @@ pub fn path_async<'js>(
     mode: u32,
     length: f64,
 ) -> Result<Promise<'js>> {
+    check_path_permissions(ctx, operation, &path, &dest, mode)?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {
@@ -983,7 +1027,7 @@ fn times_result(
         .map(|()| Output::Undefined)
 }
 
-#[op]
+#[op(permissions(write(path)))]
 pub fn path_times_sync<'js>(
     ctx: Ctx<'js>,
     path: String,
@@ -996,7 +1040,7 @@ pub fn path_times_sync<'js>(
     Outcome(times_result(vfs.as_deref(), &path, atime, mtime, follow)).into_js(ctx)
 }
 
-#[op]
+#[op(permissions(write(path)))]
 pub fn path_times_async<'js>(
     ctx: Ctx<'js>,
     path: String,
@@ -1017,7 +1061,7 @@ pub fn path_times_async<'js>(
 
 /// Node's `internalModuleStat`, which recursive `readdir` uses to descend into symbolic
 /// links to directories: 1 for a directory, 0 for another file and -1 on failure.
-#[op]
+#[op(permissions(read(path)))]
 pub fn internal_module_stat(ctx: Ctx<'_>, path: String) -> Result<i32> {
     let vfs = tuki_core::vfs::current(ctx)?;
     let metadata = match embedded::embedded(vfs.as_deref(), Path::new(&path)) {

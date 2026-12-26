@@ -232,6 +232,15 @@ fn closed() -> Error {
 
 #[op]
 fn ffi_open<'js>(ctx: Ctx<'js>, path: Option<String>) -> Result<NativeObject<'js, Loaded>> {
+    use tuki_core::permissions::{PermissionKind, check_category, check_resource};
+    match path.as_deref() {
+        // A bare library name is resolved by the OS loader; a filesystem rule
+        // cannot authorize an unknown resolved path.
+        Some(path) if std::path::Path::new(path).is_absolute() => {
+            check_resource(ctx, PermissionKind::Ffi, path, "ffi.open")?
+        }
+        _ => check_category(ctx, PermissionKind::Ffi, "ffi.open")?,
+    }
     NativeObject::new(ctx, Loaded(Some(open_library(path)?)))
 }
 #[op]
@@ -336,12 +345,12 @@ fn range(pointer: &str, offset: usize, length: usize) -> Result<*mut u8> {
         .ok_or_else(|| Error::range_error("Native memory range overflow"))?;
     Ok(start as *mut u8)
 }
-#[op]
+#[op(permissions(ffi))]
 fn ffi_raw_pointer(array: Uint8Array<'_>) -> Result<String> {
     Ok(bytes::raw_pointer(&array)?.to_string())
 }
 
-#[op]
+#[op(permissions(ffi))]
 fn ffi_read<'js>(
     ctx: Ctx<'js>,
     pointer: String,
@@ -367,7 +376,7 @@ fn ffi_read<'js>(
         })
     }
 }
-#[op]
+#[op(permissions(ffi))]
 fn ffi_write(pointer: String, offset: usize, kind: String, value: Value<'_>) -> Result<()> {
     let kind = Kind::parse(&kind)?;
     let scalar = Scalar::parse(kind, value)?;
@@ -377,7 +386,7 @@ fn ffi_write(pointer: String, offset: usize, kind: String, value: Value<'_>) -> 
     }
     Ok(())
 }
-#[op]
+#[op(permissions(ffi))]
 fn ffi_string(pointer: String) -> Result<Option<String>> {
     let p = address(&pointer)?;
     if p == 0 {
@@ -390,7 +399,7 @@ fn ffi_string(pointer: String) -> Result<Option<String>> {
             .into_owned(),
     ))
 }
-#[op]
+#[op(permissions(ffi))]
 fn ffi_copy<'js>(ctx: Ctx<'js>, pointer: String, length: usize) -> Result<ArrayBuffer<'js>> {
     let p = range(&pointer, 0, length)?;
     let mut bytes = vec![0u8; length];
@@ -401,7 +410,7 @@ fn ffi_copy<'js>(ctx: Ctx<'js>, pointer: String, length: usize) -> Result<ArrayB
     }
     ArrayBuffer::new(ctx, &bytes)
 }
-#[op]
+#[op(permissions(ffi))]
 fn ffi_export(pointer: String, length: usize, bytes: Bytes) -> Result<()> {
     if bytes.0.len() > length {
         return Err(Error::range_error("Native destination is too small"));

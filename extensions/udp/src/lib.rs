@@ -130,7 +130,7 @@ async fn resolve(host: &str, port: u16, family: u32) -> io::Result<SocketAddr> {
         .ok_or_else(|| io::ErrorKind::AddrNotAvailable.into())
 }
 
-#[op]
+#[op(permissions(net(host)))]
 fn udp_resolve<'js>(ctx: Ctx<'js>, host: String, family: u32) -> Result<Promise<'js>> {
     let cache = tuki_core::dns_cache::cache(ctx)?;
     ops::spawn(ctx, async move {
@@ -163,6 +163,7 @@ fn udp_bind<'js>(
     send_buffer: u32,
 ) -> Result<Promise<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &host, port, "udp_bind")?;
     ops::spawn(ctx, async move {
         let result = async {
             let addr = resolve(&host, port, family).await?;
@@ -211,6 +212,7 @@ fn udp_connect<'js>(
     family: u32,
 ) -> Result<Promise<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &host, port, "udp_connect")?;
     let cache = tuki_core::dns_cache::cache(ctx)?;
     let (socket, mut closed, referenced) = {
         let h = handle.borrow()?;
@@ -283,6 +285,10 @@ fn udp_send<'js>(
     host: String,
     port: u32,
 ) -> Result<Value<'js>> {
+    if !host.is_empty() {
+        let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+        tuki_core::permissions::check_net(ctx, &host, port, "udp_send")?;
+    }
     let socket = handle.borrow()?.socket()?;
     let result = if host.is_empty() {
         socket.try_send(&bytes.0)
@@ -472,7 +478,7 @@ fn ipv6_interface(value: &str) -> io::Result<u32> {
     index.parse().map_err(|_| invalid())
 }
 
-#[op]
+#[op(permissions(net))]
 fn udp_membership<'js>(
     ctx: Ctx<'js>,
     handle: NativeObject<'js, Handle>,

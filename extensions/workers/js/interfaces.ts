@@ -601,7 +601,12 @@ export class Worker extends EventTarget {
             RegExpPrototypeExec(/^[a-zA-Z]:[\\/]/, entry) === null
         )
             throw new DOMException('Only local worker scripts are supported', 'NotSupportedError');
-        const spawned = workerSpawnWeb(entry, String(options?.name ?? ''), type === 'classic');
+        const spawned = workerSpawnWeb(
+            entry,
+            String(options?.name ?? ''),
+            type === 'classic',
+            primordials.JSONStringify(options?.unstable_permissions),
+        );
         const id = spawned[0];
         this.#receiver = new Receiver(id, (packet) => {
             if (packet.kind === 'exit') {

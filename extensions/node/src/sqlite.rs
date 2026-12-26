@@ -124,6 +124,15 @@ impl Database {
         if self.connection.is_some() {
             return Err(invalid("database is already open"));
         }
+        // SQL can open arbitrary files with ATTACH and VACUUM INTO, even for
+        // :memory: databases. Until SQLite's authorizer is integrated, require
+        // category-wide filesystem access for a connection.
+        use tuki_core::permissions::{PermissionKind, check_category};
+        check_category(ctx, PermissionKind::Read, "sqlite")?;
+        check_category(ctx, PermissionKind::Write, "sqlite")?;
+        if self.allow_extension {
+            check_category(ctx, PermissionKind::Ffi, "sqlite.loadExtension")?;
+        }
         let path = cstring(&self.path)?;
         let flags = (if self.read_only {
             sql::SQLITE_OPEN_READONLY
@@ -629,7 +638,7 @@ fn sqlite_enable_extension(
         sql::sqlite3_enable_load_extension(raw, i32::from(enabled))
     })
 }
-#[op]
+#[op(permissions(ffi))]
 fn sqlite_load_extension(ctx: Ctx<'_>, db: NativeObject<'_, Database>, path: String) -> Result<()> {
     let db = db.borrow()?;
     if !db.allow_extension {

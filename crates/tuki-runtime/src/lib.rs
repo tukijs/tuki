@@ -2,7 +2,7 @@
 
 pub use tuki_core::module_loader::syntax::eval_has_module_syntax;
 pub use tuki_core::runtime::tuki::{RuntimeBuilder, Tuki};
-pub use tuki_core::{engine, error, http, module_loader, types, version, vfs};
+pub use tuki_core::{engine, error, http, module_loader, permissions, types, version, vfs};
 
 #[cfg(feature = "node")]
 pub use tuki_node::{
@@ -13,7 +13,9 @@ pub use tuki_node::{
 /// Select the extensions enabled at compile time for this standard runtime.
 /// Use the core builder to select a different set for an individual instance.
 pub fn builder() -> RuntimeBuilder {
-    let builder = Tuki::builder().package_resolution(true);
+    let builder = Tuki::builder()
+        .package_resolution(true)
+        .extension(tuki_runtime_api::init());
     #[cfg(feature = "workers")]
     let builder = builder
         .state(tuki_workers::WorkerFactory(build_worker))
@@ -118,6 +120,7 @@ fn build_worker(
         .sloppy_imports(context.sloppy_imports())
         .tsconfig_path(context.tsconfig_path())
         .vfs(context.vfs())
+        .permissions(context.permissions())
         .state(context);
     #[cfg(feature = "node")]
     let builder = if let Some(initial) = initial {

@@ -118,7 +118,7 @@ fn close(stream: &Mutex<Option<Stream>>) {
 }
 
 /// Node's synchronous `opendirSync()` reports failures without the path.
-#[op]
+#[op(permissions(read(path)))]
 pub fn dir_open_sync<'js>(ctx: Ctx<'js>, path: String) -> Result<Value<'js>> {
     let vfs = tuki_core::vfs::current(ctx)?;
 
@@ -128,7 +128,7 @@ pub fn dir_open_sync<'js>(ctx: Ctx<'js>, path: String) -> Result<Value<'js>> {
     }
 }
 
-#[op]
+#[op(permissions(read(path)))]
 pub fn dir_open_async<'js>(ctx: Ctx<'js>, path: String) -> Result<Promise<'js>> {
     let vfs = tuki_core::vfs::current(ctx)?;
 
