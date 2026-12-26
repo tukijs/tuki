@@ -140,6 +140,19 @@ are rejected. Package import redirects to Node built-ins return through the regi
 ownership and visibility checks. A denied private import never falls through to a package.
 Filesystem identities cannot impersonate extension identities.
 
+Use `npm:` to resolve an installed package even if its name matches a built-in:
+
+```js
+import builtinFs from 'node:fs';
+import packageFs from 'npm:fs';
+```
+
+The prefix works with imports, `require()` and their resolution APIs. It selects the
+installed package resolver, keeps normal package exports and conditions, and does not
+download packages or interpret registry version specifiers. Both prefixed and unprefixed
+requests for the same package file share its module identity. Explicit `npm:` requests
+do not search `NODE_PATH`.
+
 By default, ESM relative imports and package subpaths require exact files. They do not try `.js`,
 `.ts`, or directory indexes. Legacy package roots can use Node's `main` and index behavior.
 Require mode permits its usual `.js`, `.json`, and `.node` searches for ordinary paths.

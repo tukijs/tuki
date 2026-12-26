@@ -482,3 +482,55 @@ async fn oxc_builtin_redirects_cannot_bypass_strict_registry_namespaces() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn npm_specifiers_bypass_builtins_and_share_package_identity() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "node_modules/fs/package.json",
+        r#"{"name":"fs","exports":{"import":"./index.mjs","require":"./index.cjs"}}"#,
+    );
+    fixture.write(
+        "node_modules/fs/index.mjs",
+        "export default { package: true };",
+    );
+    fixture.write(
+        "node_modules/fs/index.cjs",
+        "module.exports = { package: true };",
+    );
+    fixture.write(
+        "node_modules/example/package.json",
+        r#"{"name":"example","type":"module","exports":"./index.js"}"#,
+    );
+    fixture.write("node_modules/example/index.js", "export default {};");
+    let mut runtime = tuki_runtime::builder().build().unwrap();
+    fixture
+        .run_entry(
+            &mut runtime,
+            "main.mjs",
+            r#"
+                import nodeAssert from 'node:assert/strict';
+                import fs from 'node:fs';
+                import packageFs from 'npm:fs';
+                import example from 'example';
+                import explicitExample from 'npm:example';
+                import { createRequire } from 'node:module';
+
+                nodeAssert.equal(typeof fs.readFile, 'function');
+                nodeAssert.equal(packageFs.package, true);
+                nodeAssert.equal((await import('npm:fs')).default, packageFs);
+                nodeAssert.equal(example, explicitExample);
+                nodeAssert.equal(import.meta.resolve('example'), import.meta.resolve('npm:example'));
+
+                const require = createRequire(import.meta.url);
+                nodeAssert.equal(require('fs'), fs);
+                nodeAssert.equal(require('npm:fs').package, true);
+                nodeAssert.ok(require.resolve('npm:fs').endsWith('index.cjs'));
+                await nodeAssert.rejects(import('npm:node:fs'));
+                await nodeAssert.rejects(import('npm:./main.mjs'));
+                await nodeAssert.rejects(import('npm:nonexistent-package'));
+            "#,
+        )
+        .await
+        .unwrap();
+}
