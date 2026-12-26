@@ -207,7 +207,18 @@ function keepAlive() {
 // A browser closes the page once the harness completes. Referenced resources that a
 // test leaves open, such as message ports with listeners, would keep the runtime alive.
 function closePage() {
-    setTimeout(() => process.exit(), 0);
+    setTimeout(() => {
+        // Console output can be queued on asynchronous stdio streams. An explicit
+        // exit would discard pending writes, including the completion record.
+        // Empty writes wait behind the existing queue without adding output.
+        process.stdout.write('', (error) => {
+            if (error) throw error;
+            process.stderr.write('', (error) => {
+                if (error) throw error;
+                process.exit();
+            });
+        });
+    }, 0);
 }
 
 // Comprehensive measurement of a window or jsshell variant. Upstream .any.js sources run
