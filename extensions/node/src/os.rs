@@ -78,6 +78,12 @@ pub fn os_endianness() -> &'static str {
 
 #[op]
 pub fn os_information(ctx: Ctx<'_>) -> Result<Vec<String>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "os-release",
+        "os_information",
+    )?;
     // These values describe the running kernel and do not change during a process.
     static INFORMATION: OnceLock<Vec<String>> = OnceLock::new();
     if let Some(info) = INFORMATION.get() {
@@ -88,7 +94,13 @@ pub fn os_information(ctx: Ctx<'_>) -> Result<Vec<String>> {
 }
 
 #[op]
-pub fn os_cpus() -> Vec<Field> {
+pub fn os_cpus(ctx: Ctx<'_>) -> Result<Vec<Field>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "cpus",
+        "os_cpus",
+    )?;
     // Like Node, return a fresh snapshot. Flatten the values instead of creating
     // two native JS objects for each logical processor at the binding boundary.
     let cpus = platform::cpus().unwrap_or_default();
@@ -100,36 +112,72 @@ pub fn os_cpus() -> Vec<Field> {
             result.push(Field::Number(time as f64));
         }
     }
-    result
+    Ok(result)
 }
 
 #[op]
-pub fn os_free_memory() -> f64 {
-    platform::memory(false) as f64
+pub fn os_free_memory(ctx: Ctx<'_>) -> Result<f64> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "memory",
+        "os_free_memory",
+    )?;
+    Ok(platform::memory(false) as f64)
 }
 
 #[op]
-pub fn os_total_memory() -> f64 {
-    platform::memory(true) as f64
+pub fn os_total_memory(ctx: Ctx<'_>) -> Result<f64> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "memory",
+        "os_total_memory",
+    )?;
+    Ok(platform::memory(true) as f64)
 }
 
 #[op]
-pub fn os_loadavg() -> Vec<f64> {
-    platform::loadavg().to_vec()
+pub fn os_loadavg(ctx: Ctx<'_>) -> Result<Vec<f64>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "loadavg",
+        "os_loadavg",
+    )?;
+    Ok(platform::loadavg().to_vec())
 }
 
 #[op]
 pub fn os_uptime(ctx: Ctx<'_>) -> Result<f64> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "uptime",
+        "os_uptime",
+    )?;
     platform::uptime().map_err(system_error(ctx, "uv_uptime"))
 }
 
 #[op]
 pub fn os_hostname(ctx: Ctx<'_>) -> Result<String> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "hostname",
+        "os_hostname",
+    )?;
     platform::hostname().map_err(system_error(ctx, "uv_os_gethostname"))
 }
 
 #[op]
 pub fn os_user_info(ctx: Ctx<'_>) -> Result<Object<'_>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "userInfo",
+        "os_user_info",
+    )?;
     let user = platform::user().map_err(system_error(ctx, "uv_os_get_passwd"))?;
     let object = Object::new(ctx)?;
     object.set("uid", user.uid as f64)?;
@@ -157,6 +205,12 @@ fn prefix_length(mask: IpAddr) -> Option<u32> {
 
 #[op]
 pub fn os_network_interfaces(ctx: Ctx<'_>) -> Result<Vec<Field>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "networkInterfaces",
+        "os_network_interfaces",
+    )?;
     let interfaces = platform::interfaces().map_err(system_error(ctx, "uv_interface_addresses"))?;
     let mut result = Vec::with_capacity(interfaces.len() * 8);
     for entry in interfaces {
@@ -186,11 +240,23 @@ pub fn os_network_interfaces(ctx: Ctx<'_>) -> Result<Vec<Field>> {
 
 #[op]
 pub fn os_get_priority(ctx: Ctx<'_>, pid: i32) -> Result<i32> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "priority",
+        "os_get_priority",
+    )?;
     platform::get_priority(pid).map_err(system_error(ctx, "uv_os_getpriority"))
 }
 
 #[op]
 pub fn os_set_priority(ctx: Ctx<'_>, pid: i32, priority: i32) -> Result<()> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "priority",
+        "os_set_priority",
+    )?;
     platform::set_priority(pid, priority).map_err(system_error(ctx, "uv_os_setpriority"))
 }
 

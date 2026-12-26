@@ -11,6 +11,8 @@
     "paths": {
       "tuki:core/dom-exception": ["./crates/tuki-core/src/js/core/dom_exception.ts"],
       "tuki:core/*": ["./crates/tuki-core/src/js/core/*"],
+      "tuki:runtime": ["./extensions/runtime/js/mod.ts"],
+      "tuki:runtime/*": ["./extensions/runtime/js/*"],
       "tuki:encoding/mod": ["./extensions/encoding/js/encoding.ts"],
       "tuki:encoding/*": ["./extensions/encoding/js/*"],
       "tuki:node/buffer": ["./extensions/node/js/buffer/core.ts"],

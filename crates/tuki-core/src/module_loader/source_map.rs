@@ -697,6 +697,40 @@ pub(crate) fn map_frames<'js>(ctx: Ctx<'js>, frames: Object<'js>) -> Result<Obje
     frames_object(ctx, mapped.into_iter())
 }
 
+/// Capture owned, source-mapped permission frames without running user code or
+/// consulting Error.prepareStackTrace.
+pub(crate) fn permission_frames(ctx: Ctx<'_>) -> Result<Vec<tuki_permissions::PermissionFrame>> {
+    let state = host::source_maps(ctx)?;
+    let cell: Gc<ErrorDataCell> = ErrorDataCell::capture_whole_stack(ctx.vm());
+    Ok(cell
+        .error_data()
+        .script_visible_traceback()
+        .iter()
+        .filter(|frame| frame.cached_source_range.is_some())
+        .take(32)
+        .map(|frame| {
+            let (filename, line, column) = frame.source_position();
+            let name = api::Utf16View::of_string(&frame.function_name).to_utf8();
+            let frame = state.frame(&name, &filename.to_utf8(), line, column);
+            let mapped = frame
+                .file
+                .as_deref()
+                .zip(frame.position)
+                .and_then(|(file, (line, column))| state.map(file, line, column));
+            let (file, position) = match mapped {
+                Some((file, line, column)) => (Some(file), Some((line, column))),
+                None => (frame.file, frame.position),
+            };
+            tuki_permissions::PermissionFrame {
+                file,
+                function: frame.name,
+                line: position.map(|(line, _)| line),
+                column: position.map(|(_, column)| column),
+            }
+        })
+        .collect())
+}
+
 pub(crate) fn new_state() -> Rc<SourceMapState> {
     Rc::default()
 }

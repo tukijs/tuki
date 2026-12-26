@@ -91,6 +91,74 @@ option next to it.
 
 See [getting started](/docs/getting-started#command-line-arguments) for what the options do.
 
+## Permissions
+
+The permission model is experimental. Without permission flags or a `permissions` section,
+Tuki runs unrestricted. A policy applies only to native operations that check it; it is not
+a sandbox for untrusted code.
+
+```jsonc
+{
+    "permissions": {
+        "read": {
+            "allow": ["./data"],
+            "deny": ["./data/secrets"],
+        },
+        "write": ["./output"],
+        "net": ["api.example.com:443"],
+        "ffi": false,
+        "addons": false,
+        "prompt": false,
+    },
+}
+```
+
+Each category accepts a boolean, a list of resources, or an object with `allow` and `deny`
+rules. Explicit denials take precedence over grants, including those on the command line.
+File paths in this section are relative to the configuration file.
+
+Use `-P` to enable prompting, `-A` to grant all categories, `--deny-all` to refuse them all,
+and `--no-prompt` to disable interactive prompts. A category flag accepts no value to
+select the entire category, or an equals-separated resource list such as
+`--allow-net=api.example.com:443,localhost:3000`. Flags can be repeated.
+
+The runtime module exposes the host policy:
+
+```ts
+import Tuki from 'tuki:runtime';
+
+const status = await Tuki.permissions.query({ name: 'net', host: 'api.example.com:443' });
+console.log(status.state);
+```
+
+Queries never prompt. Requests can prompt through the host, and revocation removes
+grants without removing explicit denials. Status objects expose live `state` and `partial` getters. They do not yet emit change events.
+Asynchronous requests run the host prompter off the JavaScript thread. Concurrent requests
+for the same permission share the result of an already completed prompt.
+CommonJS and ES module loading remain independent of filesystem read permission,
+including JSON and other supported module formats. Do not treat read denial as a way to
+hide importable data.
+
+Grants authorize acquisition of a resource. Existing file descriptors, directory streams,
+watches, socket connections and native handles are not closed by revocation. A file
+descriptor cannot acquire metadata read or write rights that were not granted when it was
+opened unless the corresponding category-wide permission is granted. SQLite operations
+require category-wide read and write access, including after opening the database. WASI
+preopens also require category-wide read and write access.
+
+Network rules authorize the hostname and port passed to native operations. They do not
+act as an IP firewall or protect against DNS rebinding. A scoped subprocess or FFI grant
+must name an absolute path. Native code may use the full privileges of the host process.
+Filesystem checks resolve symlinks and recheck queued operations immediately before
+access. They do not defend against concurrent filesystem changes by code outside the
+runtime's permission-aware operations.
+Use `--no-config` when running code whose configuration you do not trust.
+
+Permission policies are not supported with `--watch` or `tuki compile` yet. These
+commands reject configured policies instead of running without them. The `import` and
+`inspector` categories are reserved because remote imports and inspector connections
+are not supported. Use OS-level isolation when running untrusted code.
+
 ## Compile settings
 
 The `compile` section sets the options of [`tuki compile`](/docs/compile).

@@ -98,7 +98,14 @@ pub(crate) fn open(path: &Path, flags: i32, mode: u32) -> FsResult<File> {
 
 /// Writes `bytes` to a file opened with `flags`. Like Node, opening names the path and a
 /// failed write does not.
-fn write_file(vfs: Option<&Vfs>, path: &str, bytes: &[u8], flags: i32, mode: u32) -> FsResult<()> {
+fn write_file(
+    access: &crate::access::Access,
+    vfs: Option<&Vfs>,
+    path: &str,
+    bytes: &[u8],
+    flags: i32,
+    mode: u32,
+) -> FsResult<()> {
     if embedded::embedded(vfs, Path::new(path)).is_some() {
         return Err(FsError::new(
             tuki_core::vfs::read_only(),
@@ -107,19 +114,24 @@ fn write_file(vfs: Option<&Vfs>, path: &str, bytes: &[u8], flags: i32, mode: u32
         ));
     }
 
-    let mut file = open(Path::new(path), flags, mode)?;
+    let mut file = access.open(Path::new(path), || open(Path::new(path), flags, mode))?;
 
     file.write_all(bytes)
         .map_err(|error| FsError::without_path(error, "write"))
 }
 
 /// Reads a whole file. Reading a directory fails in `read`, as in Node.
-fn read_file(vfs: Option<&Vfs>, path: &str, flags: i32) -> FsResult<Vec<u8>> {
+fn read_file(
+    access: &crate::access::Access,
+    vfs: Option<&Vfs>,
+    path: &str,
+    flags: i32,
+) -> FsResult<Vec<u8>> {
     if let Some(vfs) = embedded::embedded(vfs, Path::new(path)) {
         return embedded::read_file(vfs, Path::new(path), flags);
     }
 
-    let mut file = open(Path::new(path), flags, 0o666)?;
+    let mut file = access.open(Path::new(path), || open(Path::new(path), flags, 0o666))?;
     let mut bytes = Vec::new();
 
     file.read_to_end(&mut bytes)
@@ -128,15 +140,59 @@ fn read_file(vfs: Option<&Vfs>, path: &str, flags: i32) -> FsResult<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(crate) fn reads(flags: i32) -> bool {
+    #[cfg(unix)]
+    {
+        flags & libc::O_ACCMODE != libc::O_WRONLY
+    }
+    #[cfg(windows)]
+    {
+        flags & 3 != 1
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = flags;
+        true
+    }
+}
+
+/// Check all capabilities granted by open flags. A nominal read may truncate a
+/// file and a nominal write may open a descriptor for reading.
+pub(crate) fn check_open_permissions(
+    ctx: Ctx<'_>,
+    path: &str,
+    flags: i32,
+    api: &str,
+    access: &mut crate::access::Access,
+) -> Result<()> {
+    use tuki_core::permissions::PermissionKind;
+    if reads(flags) {
+        access.check(ctx, PermissionKind::Read, path, api)?;
+    }
+    if embedded::writes(flags) {
+        access.check(ctx, PermissionKind::Write, path, api)?;
+    }
+    Ok(())
+}
+
 fn join_error(error: tokio::task::JoinError) -> String {
     error.to_string()
 }
 
 #[op]
 pub fn read_file_sync<'js>(ctx: Ctx<'js>, path: String, flags: i32) -> Result<Value<'js>> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "read_file_sync",
+    )?;
+    check_open_permissions(ctx, &path, flags, "read_file_sync", &mut access)?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
-    match read_file(vfs.as_deref(), &path, flags) {
+    match read_file(&access, vfs.as_deref(), &path, flags) {
         Ok(bytes) => Bytes(bytes).into_js(ctx),
         Err(error) => Err(error.throw(ctx)),
     }
@@ -144,11 +200,20 @@ pub fn read_file_sync<'js>(ctx: Ctx<'js>, path: String, flags: i32) -> Result<Va
 
 #[op]
 pub fn read_file_async<'js>(ctx: Ctx<'js>, path: String, flags: i32) -> Result<Promise<'js>> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "read_file_async",
+    )?;
+    check_open_permissions(ctx, &path, flags, "read_file_async", &mut access)?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {
         tokio::task::spawn_blocking(move || {
-            Outcome(read_file(vfs.as_deref(), &path, flags).map(Bytes))
+            Outcome(read_file(&access, vfs.as_deref(), &path, flags).map(Bytes))
         })
         .await
         .map_err(join_error)
@@ -163,12 +228,21 @@ pub fn write_file_sync<'js>(
     flags: i32,
     mode: u32,
 ) -> Result<()> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Write,
+        &path,
+        "write_file_sync",
+    )?;
+    check_open_permissions(ctx, &path, flags, "write_file_sync", &mut access)?;
     let vfs = tuki_core::vfs::current(ctx)?;
     // SAFETY: The private wrapper snapshots shared inputs. Only Rust filesystem
     // work runs while the rooted bytes are borrowed.
     let result = unsafe {
         with_bytes(&bytes, |bytes| {
-            write_file(vfs.as_deref(), &path, bytes, flags, mode)
+            write_file(&access, vfs.as_deref(), &path, bytes, flags, mode)
         })
     }?;
 
@@ -183,11 +257,27 @@ pub fn write_file_async<'js>(
     flags: i32,
     mode: u32,
 ) -> Result<Promise<'js>> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Write,
+        &path,
+        "write_file_async",
+    )?;
+    check_open_permissions(ctx, &path, flags, "write_file_async", &mut access)?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {
         tokio::task::spawn_blocking(move || {
-            Outcome(write_file(vfs.as_deref(), &path, &bytes.0, flags, mode))
+            Outcome(write_file(
+                &access,
+                vfs.as_deref(),
+                &path,
+                &bytes.0,
+                flags,
+                mode,
+            ))
         })
         .await
         .map_err(join_error)

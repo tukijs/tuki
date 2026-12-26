@@ -1,5 +1,10 @@
 import {
     processConfig,
+    processPermissionsEnabled,
+    processPermissionHas,
+    processPermissionDrop,
+    processCheckEnv,
+    processEnvAllowed,
     parseEnvEntries,
     readEnvFile,
     processCwd,
@@ -54,6 +59,7 @@ const {
     TypeError,
     ArrayIsArray,
     ArrayPrototypeIncludes,
+    ArrayPrototypePush,
     JSONStringify,
     MapPrototypeDelete,
     MapPrototypeGet,
@@ -74,6 +80,7 @@ const {
     ReflectGet,
     ReflectGetOwnPropertyDescriptor,
     ReflectHas,
+    ReflectOwnKeys,
     StringPrototypeToUpperCase,
     StringPrototypeStartsWith,
     StringPrototypeTrimEnd,
@@ -171,7 +178,11 @@ function invalidEnvDescriptor(message: string) {
 }
 
 function createEnv(entries: [string, string][]) {
+    const restricted = processPermissionsEnabled();
     const target: Record<string, string> = {};
+    // Proxy inspection may reveal the actual target and handler. Keep host
+    // environment entries in a private closure when permission checks apply.
+    const storage: Record<string, string> = restricted ? {} : target;
     // Windows environment names are case-insensitive. Keep the original spelling of
     // the first definition, as Windows does.
     const names = windows ? new primordials.Map() : undefined;
@@ -191,7 +202,7 @@ function createEnv(entries: [string, string][]) {
             MapPrototypeSet(names, StringPrototypeToUpperCase(name), name);
         }
 
-        return ReflectDefineProperty(target, name, {
+        return ReflectDefineProperty(storage, name, {
             value,
             writable: true,
             enumerable: true,
@@ -203,21 +214,25 @@ function createEnv(entries: [string, string][]) {
         define(entries[index][0], entries[index][1]);
     }
 
-    return new Proxy(target, {
-        get(target, property) {
+    const handlers: ProxyHandler<Record<string, string>> = {
+        get(_target, property, receiver) {
             if (typeof property === 'symbol') {
-                return ReflectGet(target, property);
+                return ReflectGet(storage, property, receiver);
             }
 
-            return ReflectGet(target, key(property));
+            if (restricted) processCheckEnv(property);
+            return ReflectGet(storage, key(property), receiver);
         },
 
-        has(target, property) {
-            return ReflectHas(target, key(property));
+        has(_target, property) {
+            if (restricted && typeof property === 'string') processCheckEnv(property);
+            return ReflectHas(storage, key(property));
         },
 
-        getOwnPropertyDescriptor(target, property) {
-            return ReflectGetOwnPropertyDescriptor(target, key(property));
+        getOwnPropertyDescriptor(_target, property) {
+            if (restricted && typeof property === 'string' && !processEnvAllowed(property))
+                return undefined;
+            return ReflectGetOwnPropertyDescriptor(storage, key(property));
         },
 
         set(_target, property, value) {
@@ -225,6 +240,7 @@ function createEnv(entries: [string, string][]) {
                 throw new TypeError('Cannot convert a Symbol value to a string');
             }
 
+            if (restricted) processCheckEnv(property);
             return define(property, String(value));
         },
 
@@ -243,21 +259,47 @@ function createEnv(entries: [string, string][]) {
                 throw new TypeError('Cannot convert a Symbol value to a string');
             }
 
+            if (restricted) processCheckEnv(property);
             return define(property, String(descriptor.value));
         },
 
-        deleteProperty(target, property) {
+        deleteProperty(_target, property) {
+            if (restricted && typeof property === 'string') processCheckEnv(property);
             const name = key(property);
 
             if (names !== undefined && typeof name === 'string') {
                 MapPrototypeDelete(names, StringPrototypeToUpperCase(name));
             }
 
-            ReflectDeleteProperty(target, name);
+            ReflectDeleteProperty(storage, name);
 
             return true;
         },
-    });
+    };
+
+    if (restricted) {
+        ObjectDefineProperty(handlers, 'ownKeys', {
+            value() {
+                const keys = ReflectOwnKeys(storage);
+                const visible: (string | symbol)[] = [];
+                for (let i = 0; i < keys.length; i++) {
+                    const key = keys[i];
+                    if (typeof key !== 'string' || processEnvAllowed(key))
+                        ArrayPrototypePush(visible, key);
+                }
+                return visible;
+            },
+        });
+        // Hidden configurable keys cannot be omitted from ownKeys once the
+        // underlying target becomes non-extensible.
+        ObjectDefineProperty(handlers, 'preventExtensions', { value: () => false });
+        ObjectDefineProperty(handlers, 'setPrototypeOf', { value: () => false });
+    }
+
+    // A hostile Object.prototype must not supply an inherited Proxy trap
+    // that receives the unfiltered environment target.
+    primordials.ObjectSetPrototypeOf(handlers, null);
+    return new Proxy(target, handlers);
 }
 
 export const argv = nativeConfig.argv;
@@ -265,6 +307,11 @@ export const argv0 = nativeConfig.argv0;
 export const execArgv = nativeConfig.execArgv;
 export const execPath = nativeConfig.execPath;
 export const env = createEnv(nativeConfig.env);
+// Optional built-in configuration must not prompt during module initialization.
+export function optionalEnv(name: string): string | undefined {
+    return ReflectGetOwnPropertyDescriptor(env, name)?.value;
+}
+
 export const platform = nativeConfig.platform;
 export const arch = nativeConfig.arch;
 export const pid = nativeConfig.pid;
@@ -379,16 +426,16 @@ export let getgroups: (() => number[]) | undefined;
 
 if (platform !== 'win32') {
     getuid = function getuid() {
-        return processCredentials()[0];
+        return processCredentials('uid')[0];
     };
     geteuid = function geteuid() {
-        return processCredentials()[1];
+        return processCredentials('uid')[1];
     };
     getgid = function getgid() {
-        return processCredentials()[2];
+        return processCredentials('gid')[2];
     };
     getegid = function getegid() {
-        return processCredentials()[3];
+        return processCredentials('gid')[3];
     };
     getgroups = function getgroups() {
         return processGroups();
@@ -502,7 +549,11 @@ export function emitWarning(
 setWarningEmitter(emitWarning);
 
 function printWarning(warning: any): void {
-    if (env.NODE_NO_WARNINGS === '1' || ArrayPrototypeIncludes(execArgv, '--no-warnings')) return;
+    if (
+        optionalEnv('NODE_NO_WARNINGS') === '1' ||
+        ArrayPrototypeIncludes(execArgv, '--no-warnings')
+    )
+        return;
     if (warning.name === 'DeprecationWarning' && process.noDeprecation) return;
     const trace =
         process.traceWarnings ||
@@ -962,6 +1013,27 @@ defineReadOnly('versions', versions);
 defineReadOnly('release', release);
 defineReadOnly('features', features);
 defineReadOnly('config', config);
+if (processPermissionsEnabled()) {
+    ObjectDefineProperty(process, 'permission', {
+        value: primordials.ObjectFreeze({
+            has(scope: string, resource?: string): boolean {
+                if (typeof scope !== 'string') throw invalidType('scope', 'of type string', scope);
+                if (resource != null && typeof resource !== 'string')
+                    throw invalidType('reference', 'of type string', resource);
+                return processPermissionHas(scope, resource ?? undefined);
+            },
+            drop(scope: string, resource?: string): void {
+                if (typeof scope !== 'string') throw invalidType('scope', 'of type string', scope);
+                if (resource != null && typeof resource !== 'string')
+                    throw invalidType('reference', 'of type string', resource);
+                processPermissionDrop(scope, resource ?? undefined);
+            },
+        }),
+        writable: false,
+        enumerable: true,
+        configurable: false,
+    });
+}
 
 ObjectDefineProperty(process, 'domain', {
     get: activeDomain,

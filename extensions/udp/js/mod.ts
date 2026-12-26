@@ -219,15 +219,14 @@ export async function udpSocket<T = unknown>(options: Options<T> = {}): Promise<
     let family = options.family ?? 0;
     if (family !== 0 && family !== 4 && family !== 6) throw new RangeError('Invalid UDP family');
     if (options.hostname !== undefined && family === 0) {
-        const local = await udp.resolve(udp.host(options.hostname), 0);
+        const local = await udp.resolve(udp.host(options.hostname), 0, options.port ?? 0);
         family = local[2] === 'IPv6' ? 6 : 4;
     }
-    let peerHost = options.connect?.hostname;
+    const peerHost = options.connect?.hostname;
     const peerPort = options.connect?.port;
     if (options.connect !== undefined) {
         udp.port(peerPort!, false);
-        const peer = await udp.resolve(udp.host(peerHost!), family);
-        peerHost = peer[0];
+        const peer = await udp.resolve(udp.host(peerHost!), family, peerPort!);
         family = peer[2] === 'IPv6' ? 6 : 4;
     }
     const hostname = options.hostname ?? (family === 6 ? '::' : '0.0.0.0');

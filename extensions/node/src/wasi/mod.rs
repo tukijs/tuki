@@ -146,6 +146,13 @@ fn wasi_new<'js>(
     stdout: u32,
     stderr: u32,
 ) -> Result<Value<'js>> {
+    use tuki_core::permissions::{PermissionKind, check_category};
+    // WASI grants directory capabilities. The guest can resolve paths and
+    // create links below a preopen without consulting the runtime policy.
+    if !preopens.is_empty() {
+        check_category(ctx, PermissionKind::Read, "WASI preopen")?;
+        check_category(ctx, PermissionKind::Write, "WASI preopen")?;
+    }
     match Wasi::new(ctx, &args, &env, &preopens, [stdin, stdout, stderr]) {
         Ok(wasi) => NativeObject::new(ctx, wasi)?.into_js(ctx),
         Err(errno) => Ok(ctx.number(f64::from(errno))),

@@ -20,6 +20,7 @@ import { nativePath } from 'tuki:node/path-impl';
 import { registerHooks } from 'tuki:node/module-hooks';
 import { SourceMap } from 'tuki:node/source-map';
 import process from 'node:process';
+import { optionalEnv } from 'tuki:node/process-core';
 
 const {
     Error,
@@ -283,7 +284,7 @@ export function syncBuiltinESMExports(): void {}
 export const globalPaths: string[] = [];
 
 function initPaths(): void {
-    const home = process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME;
+    const home = optionalEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME');
     const prefix = nativePath.resolve(process.execPath, '..', '..');
     const paths = [nativePath.resolve(prefix, 'lib', 'node')];
 
@@ -292,7 +293,7 @@ function initPaths(): void {
         ArrayPrototypeUnshift(paths, nativePath.resolve(home, '.node_modules'));
     }
 
-    const nodePath = process.env.NODE_PATH;
+    const nodePath = optionalEnv('NODE_PATH');
     const extra = nodePath ? StringPrototypeSplit(nodePath, nativePath.delimiter) : [];
     const resolved = [];
 

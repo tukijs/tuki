@@ -38,6 +38,7 @@ import {
     parseFileMode,
     readResult,
     rethrowFsError,
+    fsPromise,
     stringToFlags,
     toUnixTimestamp,
     writeData,
@@ -112,7 +113,7 @@ function runSync(operation: number, path: string, dest = '', flags = 0, mode = 0
 
 function runAsync(operation: number, path: string, dest = '', flags = 0, mode = 0, length = 0) {
     return PromisePrototypeThen(
-        pathAsync(operation, path, dest, flags, mode, length),
+        fsPromise(() => pathAsync(operation, path, dest, flags, mode, length)),
         undefined,
         rethrowFsError,
     );
@@ -546,7 +547,7 @@ function timesAsync(path, atime, mtime, follow: boolean) {
     mtime = toUnixTimestamp(mtime);
 
     return PromisePrototypeThen(
-        pathTimesAsync(path, atime, mtime, follow),
+        fsPromise(() => pathTimesAsync(path, atime, mtime, follow)),
         undefined,
         rethrowFsError,
     );
@@ -1103,9 +1104,11 @@ export function readFileAsync(path, options) {
     const encoding = read[2];
 
     return PromisePrototypeThen(
-        typeof validated === 'number'
-            ? fdAsync(validated, 'readFile', -1, 0, 0, new primordials.Uint8Array(0))
-            : nativeReadFileAsync(validated, flags),
+        fsPromise(() =>
+            typeof validated === 'number'
+                ? fdAsync(validated, 'readFile', -1, 0, 0, new primordials.Uint8Array(0))
+                : nativeReadFileAsync(validated, flags),
+        ),
         (bytes) => readResult(bytes, encoding),
         rethrowFsError,
     );
@@ -1152,9 +1155,11 @@ function writeAsync(path, data, options, defaults) {
     const mode = write[3];
 
     return PromisePrototypeThen(
-        typeof validated === 'number'
-            ? fdAsync(validated, 'writeFile', -1, 0, 0, bytes)
-            : nativeWriteFileAsync(validated, bytes, flags, mode),
+        fsPromise(() =>
+            typeof validated === 'number'
+                ? fdAsync(validated, 'writeFile', -1, 0, 0, bytes)
+                : nativeWriteFileAsync(validated, bytes, flags, mode),
+        ),
         undefined,
         rethrowFsError,
     );

@@ -46,9 +46,10 @@ use os::{
 };
 pub use process::{ProcessChdir, ProcessConfig, ProcessUmask};
 use process::{
-    navigator_identity, process_chdir, process_config, process_credentials, process_cwd,
-    process_dlopen, process_exit, process_groups, process_hrtime, process_kill,
-    process_memory_usage, process_print_warning, process_register_lifecycle,
+    navigator_identity, process_chdir, process_check_env, process_config, process_credentials,
+    process_cwd, process_dlopen, process_env_allowed, process_exit, process_groups, process_hrtime,
+    process_kill, process_memory_usage, process_permission_drop, process_permission_has,
+    process_permissions_enabled, process_print_warning, process_register_lifecycle,
     process_resource_usage, process_rss, process_set_exit_code, process_umask, process_uptime,
     queue_next_tick,
 };
@@ -64,6 +65,27 @@ fn parse_env_entries(content: String) -> Vec<String> {
 
 #[op]
 fn read_env_file(ctx: Ctx<'_>, path: String) -> values::Result<String> {
+    use tuki_core::permissions::{self, PermissionDescriptor, PermissionKind};
+    let policy = permissions::current(ctx)?;
+    let path = if policy.is_enabled() {
+        std::path::absolute(path)?.to_string_lossy().into_owned()
+    } else {
+        path
+    };
+    permissions::check_resource(ctx, PermissionKind::Read, &path, "process.loadEnvFile")?;
+    let _gate = policy.is_enabled().then(|| {
+        permissions::PATH_GATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    });
+    if !policy.allows_all(PermissionKind::Read) {
+        let desc = PermissionDescriptor::new(PermissionKind::Read, &path)?;
+        if !policy.query(&desc).granted() {
+            return Err(
+                values::Error::message(format!("Requires {desc}")).with_code("ERR_ACCESS_DENIED")
+            );
+        }
+    }
     let bytes = std::fs::read(&path)
         .map_err(|error| uv::throw_context(ctx, &error, "open", Some(&path), None))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -240,6 +262,7 @@ extension! {
         parse_env_entries,
         read_env_file,
         process_config,
+        process_check_env, process_env_allowed, process_permission_has, process_permission_drop, process_permissions_enabled,
         process_cwd,
         process_chdir,
         process_umask,

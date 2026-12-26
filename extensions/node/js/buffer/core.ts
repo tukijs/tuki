@@ -742,7 +742,8 @@ function pendingDeprecation() {
 
     return (
         ArrayPrototypeIncludes(processObject.execArgv, '--pending-deprecation') ||
-        processObject.env.NODE_PENDING_DEPRECATION === '1'
+        primordials.ObjectGetOwnPropertyDescriptor(processObject.env, 'NODE_PENDING_DEPRECATION')
+            ?.value === '1'
     );
 }
 

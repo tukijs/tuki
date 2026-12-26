@@ -29,6 +29,7 @@ tuki-transpiler = { path = "../tuki-transpiler", optional = true }
 thiserror = "2.0.21"
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "net"] }
 tuki-macros = { path = "../tuki-macros" }
+tuki-permissions = { path = "../tuki-permissions" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

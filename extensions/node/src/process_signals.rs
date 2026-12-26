@@ -47,6 +47,12 @@ pub(crate) struct Subscriptions(HashMap<i32, Subscription>);
 
 #[op]
 pub fn process_signal_start(ctx: Ctx<'_>, number: i32) -> Result<bool> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "signals",
+        "process.on",
+    )?;
     if !platform::supported(number) {
         return Ok(false);
     }

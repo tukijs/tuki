@@ -68,9 +68,31 @@ fn check(ctx: Ctx<'_>, db: *mut sql::sqlite3, status: i32) -> Result<()> {
 struct Connection {
     raw: Cell<*mut sql::sqlite3>,
     statements: RefCell<Vec<Weak<Statement>>>,
+    policy: tuki_core::permissions::PermissionsContainer,
+    allow_extension: bool,
 }
 impl Connection {
+    fn check_policy(&self) -> Result<()> {
+        use tuki_core::permissions::PermissionKind;
+        for kind in [PermissionKind::Read, PermissionKind::Write] {
+            if !self.policy.allows_all(kind) {
+                return Err(Error::message(format!(
+                    "Requires {} access for SQLite",
+                    kind.as_str()
+                ))
+                .with_code("ERR_ACCESS_DENIED"));
+            }
+        }
+        if self.allow_extension && !self.policy.allows_all(PermissionKind::Ffi) {
+            return Err(
+                Error::message("Requires ffi access for SQLite extension loading")
+                    .with_code("ERR_ACCESS_DENIED"),
+            );
+        }
+        Ok(())
+    }
     fn raw(&self) -> Result<*mut sql::sqlite3> {
+        self.check_policy()?;
         let raw = self.raw.get();
         if raw.is_null() {
             Err(invalid("database is not open"))
@@ -79,7 +101,10 @@ impl Connection {
         }
     }
     fn close(&self, ctx: Ctx<'_>) -> Result<()> {
-        let db = self.raw()?;
+        let db = self.raw.get();
+        if db.is_null() {
+            return Err(invalid("database is not open"));
+        }
         for statement in self
             .statements
             .borrow_mut()
@@ -124,6 +149,15 @@ impl Database {
         if self.connection.is_some() {
             return Err(invalid("database is already open"));
         }
+        // SQL can open arbitrary files with ATTACH and VACUUM INTO, even for
+        // :memory: databases. Until SQLite's authorizer is integrated, require
+        // category-wide filesystem access for a connection.
+        use tuki_core::permissions::{PermissionKind, check_category};
+        check_category(ctx, PermissionKind::Read, "sqlite")?;
+        check_category(ctx, PermissionKind::Write, "sqlite")?;
+        if self.allow_extension {
+            check_category(ctx, PermissionKind::Ffi, "sqlite.loadExtension")?;
+        }
         let path = cstring(&self.path)?;
         let flags = (if self.read_only {
             sql::SQLITE_OPEN_READONLY
@@ -144,6 +178,8 @@ impl Database {
         let connection = Rc::new(Connection {
             raw: Cell::new(raw),
             statements: RefCell::new(Vec::new()),
+            policy: tuki_core::permissions::current(ctx)?,
+            allow_extension: self.allow_extension,
         });
         unsafe {
             check(ctx, raw, sql::sqlite3_extended_result_codes(raw, 1))?;
@@ -629,7 +665,7 @@ fn sqlite_enable_extension(
         sql::sqlite3_enable_load_extension(raw, i32::from(enabled))
     })
 }
-#[op]
+#[op(permissions(ffi))]
 fn sqlite_load_extension(ctx: Ctx<'_>, db: NativeObject<'_, Database>, path: String) -> Result<()> {
     let db = db.borrow()?;
     if !db.allow_extension {

@@ -1,7 +1,11 @@
 declare module 'tuki:udp/ops' {
     export type Address = [string, number, 'IPv4' | 'IPv6'];
     export type Outcome<T> = [T, null] | [undefined, [string, number | undefined, string]];
-    export function udpResolve(host: string, family: number): Promise<Outcome<Address>>;
+    export function udpResolve(
+        host: string,
+        family: number,
+        port: number,
+    ): Promise<Outcome<[...Address, unknown]>>;
     export function udpBind(
         host: string,
         port: number,
@@ -26,6 +30,7 @@ declare module 'tuki:udp/ops' {
         bytes: Uint8Array,
         host: string,
         port: number,
+        resolved?: unknown,
     ): Outcome<boolean>;
     export function udpWritable(handle: unknown): Promise<Outcome<boolean>>;
     export function udpClose(handle: unknown): void;

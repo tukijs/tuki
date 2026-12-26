@@ -180,6 +180,81 @@ pub fn process_config(ctx: Ctx<'_>) -> Result<Object<'_>> {
 }
 
 #[tuki_core::op]
+pub fn process_permissions_enabled(ctx: Ctx<'_>) -> Result<bool> {
+    Ok(tuki_core::permissions::current(ctx)?.is_enabled())
+}
+
+#[tuki_core::op]
+pub fn process_env_allowed(ctx: Ctx<'_>, name: String) -> Result<bool> {
+    use tuki_core::permissions::{PermissionDescriptor, PermissionKind, current};
+    let container = current(ctx)?;
+    if container.allows_all(PermissionKind::Env) {
+        return Ok(true);
+    }
+    Ok(PermissionDescriptor::new(PermissionKind::Env, &name)
+        .is_ok_and(|descriptor| container.query(&descriptor).granted()))
+}
+
+#[tuki_core::op(permissions(env(name)))]
+pub fn process_check_env(name: String) {
+    let _ = name;
+}
+
+fn node_scope(scope: &str) -> &'static [tuki_core::permissions::PermissionKind] {
+    use tuki_core::permissions::PermissionKind::*;
+    match scope {
+        "fs.read" => &[Read],
+        "fs.write" => &[Write],
+        "child" => &[Run],
+        "worker" => &[Worker],
+        "addons" => &[Addons],
+        "ffi" => &[Ffi],
+        "net" => &[Net],
+        "inspector" => &[Inspector],
+        _ => &[],
+    }
+}
+
+#[tuki_core::op]
+pub fn process_permission_has(
+    ctx: Ctx<'_>,
+    scope: String,
+    resource: tuki_core::values::Opt<String>,
+) -> Result<bool> {
+    use tuki_core::permissions::{PermissionDescriptor, current};
+    let container = current(ctx)?;
+    let kinds = node_scope(&scope);
+    if kinds.is_empty() {
+        return Ok(false);
+    }
+    Ok(kinds.iter().all(|kind| {
+        let descriptor = match resource.0.as_deref() {
+            Some(resource) => PermissionDescriptor::new(*kind, resource),
+            None => Ok(PermissionDescriptor::category(*kind)),
+        };
+        descriptor.is_ok_and(|descriptor| container.query(&descriptor).granted())
+    }))
+}
+
+#[tuki_core::op]
+pub fn process_permission_drop(
+    ctx: Ctx<'_>,
+    scope: String,
+    resource: tuki_core::values::Opt<String>,
+) -> Result<()> {
+    use tuki_core::permissions::{PermissionDescriptor, current};
+    let container = current(ctx)?;
+    for kind in node_scope(&scope) {
+        let descriptor = match resource.0.as_deref() {
+            Some(resource) => PermissionDescriptor::new(*kind, resource)?,
+            None => PermissionDescriptor::category(*kind),
+        };
+        container.drop_permission(&descriptor);
+    }
+    Ok(())
+}
+
+#[tuki_core::op]
 pub fn process_dlopen<'js>(ctx: Ctx<'js>, module: Object<'js>, filename: String) -> Result<()> {
     let exports: tuki_core::values::Value<'js> = module.get("exports")?;
     let exports = tuki_core::ops::load_native_addon(ctx, std::path::Path::new(&filename), exports)?;
@@ -188,6 +263,14 @@ pub fn process_dlopen<'js>(ctx: Ctx<'js>, module: Object<'js>, filename: String)
 
 #[tuki_core::op]
 pub fn process_umask(ctx: Ctx<'_>, mask: Option<u32>) -> Result<u32> {
+    if mask.is_some() {
+        tuki_core::permissions::check_resource(
+            ctx,
+            tuki_core::permissions::PermissionKind::Sys,
+            "umask",
+            "process.umask",
+        )?;
+    }
     if mask.is_some() && !state::with_state(ctx, |state| Ok(state.get::<ProcessUmask>().is_ok()))? {
         return Err(tuki_core::values::Error::message(
             "Changing the host umask is unavailable",
@@ -234,6 +317,18 @@ pub fn process_cwd() -> Result<String> {
 /// Changes the working directory of the whole host process.
 #[tuki_core::op]
 pub fn process_chdir(ctx: Ctx<'_>, directory: String) -> Result<()> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &directory,
+        "process.chdir",
+    )?;
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "chdir",
+        "process.chdir",
+    )?;
     if !state::with_state(ctx, |state| Ok(state.get::<ProcessChdir>().is_ok()))? {
         return Err(tuki_core::values::Error::message(
             "Changing the host working directory is unavailable",
@@ -250,8 +345,9 @@ pub fn process_chdir(ctx: Ctx<'_>, directory: String) -> Result<()> {
 
 /// Real and effective user and group ids, in that order. Windows has none, and the
 /// JavaScript API does not define these functions there.
-#[tuki_core::op]
-pub fn process_credentials() -> Vec<f64> {
+#[tuki_core::op(permissions(sys(kind)))]
+pub fn process_credentials(kind: String) -> Vec<f64> {
+    let _ = kind;
     #[cfg(unix)]
     {
         // SAFETY: these calls only read the credentials of the current process.
@@ -272,7 +368,13 @@ pub fn process_credentials() -> Vec<f64> {
 
 /// Supplementary group ids, followed by the effective group id like libuv.
 #[tuki_core::op]
-pub fn process_groups() -> Result<Vec<f64>> {
+pub fn process_groups(ctx: Ctx<'_>) -> Result<Vec<f64>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "gid",
+        "process.getgroups",
+    )?;
     #[cfg(unix)]
     {
         // SAFETY: a zero-sized query returns the group count without writing.
@@ -618,6 +720,12 @@ fn unavailable(message: &str) -> tuki_core::values::Error {
 /// Signal a host process. Unlike process.exit(), this is explicitly an OS operation.
 #[tuki_core::op]
 pub fn process_kill(ctx: Ctx<'_>, pid: i32, signal: i32) -> Result<bool> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "kill",
+        "process.kill",
+    )?;
     let result = send_signal(pid, signal);
     result
         .map(|()| true)

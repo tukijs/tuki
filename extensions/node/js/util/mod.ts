@@ -243,7 +243,9 @@ const debugCache = ObjectCreate(null);
 let debugPattern: RegExp | undefined;
 function debugEnabled(section: string): boolean {
     if (debugPattern === undefined) {
-        const raw = processObject().env.NODE_DEBUG ?? '';
+        const raw =
+            primordials.ObjectGetOwnPropertyDescriptor(processObject().env, 'NODE_DEBUG')?.value ??
+            '';
         let pattern = '';
         // NODE_DEBUG accepts comma-separated glob patterns. Escape regexp syntax
         // before expanding '*', so environment text is not treated as regex code.

@@ -1,0 +1,12 @@
+[package]
+name = "tuki-runtime-api"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+tuki-core = { path = "../../crates/tuki-core", default-features = false }
+
+[build-dependencies]
+tuki-transpiler = { path = "../../crates/tuki-transpiler" }

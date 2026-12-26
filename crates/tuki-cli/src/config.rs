@@ -26,6 +26,7 @@ pub struct Config {
     pub runtime: RuntimeConfig,
     #[serde(default)]
     pub compile: CompileConfig,
+    pub permissions: Option<crate::permissions::PermissionConfig>,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]

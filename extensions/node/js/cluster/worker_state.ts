@@ -119,7 +119,7 @@ export function getWorker(): Worker | undefined {
 }
 
 export function initializeClusterWorker(): void {
-    const id = process.env.NODE_UNIQUE_ID;
+    const id = primordials.ObjectGetOwnPropertyDescriptor(process.env, 'NODE_UNIQUE_ID')?.value;
     if (id === undefined || currentWorker !== undefined) return;
     delete process.env.NODE_UNIQUE_ID;
     const worker = new Worker({ id: Number(id), process, state: 'online' });

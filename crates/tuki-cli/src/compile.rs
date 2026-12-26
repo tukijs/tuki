@@ -201,6 +201,9 @@ fn settings(args: Args, config: Option<&Config>) -> Result<Settings> {
     let mut runtime = args.runtime;
 
     if let Some(config) = config {
+        if config.permissions.is_some() {
+            return Err("tuki compile does not support permission policies yet".into());
+        }
         runtime.apply(config);
     }
 

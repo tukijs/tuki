@@ -1,3 +1,4 @@
+import { primordials } from 'tuki:core/primordials';
 import { channel } from 'node:diagnostics_channel';
 import { commonjsBuiltin } from 'tuki:core/ops';
 import { console, configureConsole } from 'tuki:console/console';
@@ -31,7 +32,10 @@ configureConsole({
         if (native) {
             return consoleColorsEnabled();
         }
-        if (processObject().env.FORCE_COLOR !== undefined) {
+        if (
+            primordials.ObjectGetOwnPropertyDescriptor(processObject().env, 'FORCE_COLOR')
+                ?.value !== undefined
+        ) {
             return getColorDepth() > 2;
         }
         return (
@@ -48,7 +52,8 @@ configureConsole({
         if (
             stream?.isTTY &&
             typeof stream.write === 'function' &&
-            processObject().env.TERM !== 'dumb'
+            primordials.ObjectGetOwnPropertyDescriptor(processObject().env, 'TERM')?.value !==
+                'dumb'
         ) {
             stream.write('\x1b[1;1H');
             stream.write('\x1b[0J');

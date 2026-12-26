@@ -180,6 +180,7 @@ pub enum Listener {
     Unix {
         listener: UnixListener,
         path: PathBuf,
+        identity: (u64, u64),
     },
     #[cfg(windows)]
     Pipe {
@@ -230,9 +231,22 @@ impl Drop for Listener {
     fn drop(&mut self) {
         // libuv removes a pipe's socket file when the server closes, so the path can be
         // listened on again.
-        if let Self::Unix { path, .. } = self {
-            let _ = std::fs::remove_file(path);
+        if let Self::Unix { path, identity, .. } = self {
+            remove_socket_file(path, *identity);
         }
+    }
+}
+
+#[cfg(unix)]
+fn remove_socket_file(path: &std::path::Path, identity: (u64, u64)) {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let _gate = tuki_core::permissions::PATH_GATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if std::fs::symlink_metadata(path).is_ok_and(|metadata| {
+        metadata.file_type().is_socket() && (metadata.dev(), metadata.ino()) == identity
+    }) {
+        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -240,12 +254,14 @@ impl Drop for Listener {
 /// permissions to all users, like Node's `readableAll` and `writableAll`.
 #[cfg(unix)]
 pub fn bind_path(path: &str, backlog: u32, readable: bool, writable: bool) -> io::Result<Listener> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     let socket = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None)?;
     socket.bind(&socket2::SockAddr::unix(path)?)?;
 
     let path = PathBuf::from(path);
+    let metadata = std::fs::symlink_metadata(&path)?;
+    let identity = (metadata.dev(), metadata.ino());
     let listener = (|| {
         if readable || writable {
             let mut mode = std::fs::metadata(&path)?.permissions().mode();
@@ -264,10 +280,18 @@ pub fn bind_path(path: &str, backlog: u32, readable: bool, writable: bool) -> io
     })();
 
     match listener {
-        Ok(listener) => Ok(Listener::Unix { listener, path }),
+        Ok(listener) => Ok(Listener::Unix {
+            listener,
+            path,
+            identity,
+        }),
         Err(error) => {
             // The bind created the file. Remove it so a failed listen leaves nothing behind.
-            let _ = std::fs::remove_file(&path);
+            if std::fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| (metadata.dev(), metadata.ino()) == identity)
+            {
+                let _ = std::fs::remove_file(&path);
+            }
             Err(error)
         }
     }

@@ -75,10 +75,34 @@ const compile = z
         'Settings for tuki compile. Paths are relative to this file. Command-line options take precedence.',
     );
 
+const scope = z.union([z.boolean(), z.array(path)]);
+const rule = z.union([
+    z.boolean(),
+    z.array(path),
+    z.strictObject({ allow: scope.optional(), deny: scope.optional() }),
+]);
+const permissions = z.strictObject({
+    prompt: z.boolean().optional(),
+    allowAll: z.boolean().optional(),
+    denyAll: z.boolean().optional(),
+    read: rule.optional(),
+    write: rule.optional(),
+    net: rule.optional(),
+    env: rule.optional(),
+    run: rule.optional(),
+    sys: rule.optional(),
+    ffi: rule.optional(),
+    addons: rule.optional(),
+    worker: rule.optional(),
+    import: rule.optional(),
+    inspector: rule.optional(),
+});
+
 export const config = z
     .strictObject({
         $schema: z.string().optional().describe('The JSON schema of this file.'),
         runtime: runtime.optional(),
+        permissions: permissions.optional(),
         compile: compile.optional(),
     })
     .meta({

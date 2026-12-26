@@ -262,6 +262,7 @@ async fn file_response(
     mut url: Url,
     method: Method,
     headers: HeaderMap,
+    permissions: tuki_core::permissions::PermissionsContainer,
 ) -> std::result::Result<LocalResponse, String> {
     if method != Method::GET && method != Method::HEAD {
         return Err("File URLs require GET or HEAD".into());
@@ -275,17 +276,33 @@ async fn file_response(
     url.set_fragment(None);
     let path =
         tuki_core::module_loader::identity::file_path(url.as_str()).map_err(|e| e.to_string())?;
-    // Avoid opening directories, devices or FIFOs as ordinary response bodies.
-    if !tokio::fs::metadata(&path)
-        .await
-        .map_err(|e| e.to_string())?
-        .is_file()
-    {
-        return Err("Expected a regular file".into());
-    }
-    let mut file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|e| e.to_string())?;
+    // Authorize and open together on the blocking pool. A restricted runtime's
+    // path mutations cannot interleave between these two operations.
+    let open_path = path.clone();
+    let file = tokio::task::spawn_blocking(move || {
+        use tuki_core::permissions::{PATH_GATE, PermissionDescriptor, PermissionKind};
+        let _gate = permissions
+            .is_enabled()
+            .then(|| PATH_GATE.lock().unwrap_or_else(|e| e.into_inner()));
+        if !permissions.allows_all(PermissionKind::Read) {
+            let path = open_path.to_str().ok_or("Invalid file path")?;
+            let descriptor =
+                PermissionDescriptor::new(PermissionKind::Read, path).map_err(|e| e.to_string())?;
+            if !permissions.query(&descriptor).granted() {
+                return Err(format!("Requires {descriptor}"));
+            }
+        }
+        if !std::fs::metadata(&open_path)
+            .map_err(|e| e.to_string())?
+            .is_file()
+        {
+            return Err("Expected a regular file".into());
+        }
+        std::fs::File::open(&open_path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let mut file = tokio::fs::File::from_std(file);
     let metadata = file.metadata().await.map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("Expected a regular file".into());
@@ -416,6 +433,22 @@ fn serialized_url(url: &Url) -> String {
     url.to_string()
 }
 
+fn net_descriptor(
+    url: &Url,
+) -> std::result::Result<tuki_core::permissions::PermissionDescriptor, String> {
+    use tuki_core::permissions::{PermissionDescriptor, PermissionKind};
+    let host = url.host_str().ok_or("Missing HTTP host")?;
+    let port = url.port_or_known_default().ok_or("Missing HTTP port")?;
+    PermissionDescriptor::new(PermissionKind::Net, &format!("{host}:{port}"))
+        .map_err(|error| error.to_string())
+}
+
+struct RedirectOptions {
+    mode: String,
+    permission: tuki_core::permissions::PermissionsContainer,
+    origin: (Option<String>, Vec<tuki_core::permissions::PermissionFrame>),
+}
+
 async fn request(
     client: Client,
     mut url: Url,
@@ -423,8 +456,13 @@ async fn request(
     mut headers: HeaderMap,
     mut body: Option<Bytes>,
     replayable: bool,
-    redirect: String,
+    redirect: RedirectOptions,
 ) -> std::result::Result<HttpResponse, String> {
+    let RedirectOptions {
+        mode: redirect,
+        permission,
+        origin,
+    } = redirect;
     let mut urls = vec![serialized_url(&url)];
     // The transport owns framing. Do not allow contradictory length or transfer encodings.
     if headers.contains_key("transfer-encoding") {
@@ -480,6 +518,15 @@ async fn request(
             .map_err(|_| "Invalid redirect location".to_owned())?;
         let next = url.join(location).map_err(|error| error.to_string())?;
         validate_url(&next)?;
+        if !permission.allows_all(tuki_core::permissions::PermissionKind::Net) {
+            let descriptor = net_descriptor(&next)?;
+            let policy = permission.clone();
+            let origin = origin.clone();
+            tokio::task::spawn_blocking(move || policy.check(&descriptor, || origin))
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
+        }
 
         let rewrite = (matches!(status, 301 | 302) && method == Method::POST)
             || (status == 303 && method != Method::GET && method != Method::HEAD);
@@ -548,6 +595,17 @@ pub fn fetch_send<'js>(
         });
     }
     if url.scheme() == "file" {
+        let path = tuki_core::module_loader::identity::file_path(url.as_str())?;
+        let path = path
+            .to_str()
+            .ok_or_else(|| Error::type_error("Invalid file path"))?;
+        tuki_core::permissions::check_resource(
+            ctx,
+            tuki_core::permissions::PermissionKind::Read,
+            path,
+            "fetch",
+        )?;
+        let permissions = tuki_core::permissions::current(ctx)?;
         return ops::spawn(ctx, async move {
             if abort.aborted.load(Ordering::Acquire) {
                 return Err("Fetch aborted".to_owned());
@@ -555,11 +613,24 @@ pub fn fetch_send<'js>(
             tokio::select! {
                 biased;
                 _ = abort.notify.notified() => Err("Fetch aborted".to_owned()),
-                result = file_response(url, method, headers) => result,
+                result = file_response(url, method, headers, permissions) => result,
             }
         });
     }
     validate_url(&url).map_err(Error::type_error)?;
+    let permission = tuki_core::permissions::current(ctx)?;
+    let origin = if permission.is_enabled() {
+        let host = url
+            .host_str()
+            .ok_or_else(|| Error::type_error("Missing HTTP host"))?;
+        let port = url
+            .port_or_known_default()
+            .ok_or_else(|| Error::type_error("Missing HTTP port"))?;
+        tuki_core::permissions::check_net(ctx, host, port, "fetch")?;
+        tuki_core::permissions::origin(ctx, "fetch redirect")
+    } else {
+        (None, Vec::new())
+    };
     let body = body.map(|bytes| Bytes::from(bytes.0));
     let tls: Option<NativeObject<'js, tuki_tls::Config>> = options.get("tls")?;
     let client = if let Some(tls) = tls {
@@ -586,7 +657,7 @@ pub fn fetch_send<'js>(
         tokio::select! {
             biased;
             _ = abort.notify.notified() => Err("Fetch aborted".to_owned()),
-            result = request(client, url, method, headers, body, replayable, redirect) => result,
+            result = request(client, url, method, headers, body, replayable, RedirectOptions { mode: redirect, permission, origin }) => result,
         }
     })
 }

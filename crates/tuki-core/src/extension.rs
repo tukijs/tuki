@@ -123,6 +123,7 @@ impl Registry {
                         || path.is_empty()
                         || path.starts_with('/')
                 }) || module.name.starts_with('/')
+                    || module.name.starts_with("npm:")
                     || module.name == "tuki:main"
                     || module.name.contains(['\\', '\0'])
                     || (owner != 0

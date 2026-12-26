@@ -110,6 +110,22 @@ fn resolve_stdio(ctx: Ctx<'_>, modes: &[String]) -> Result<[Stdio; 3]> {
         stdio(ctx, &modes[2])?,
     ])
 }
+fn check_run(ctx: Ctx<'_>, config: &SpawnOptions) -> Result<()> {
+    use tuki_core::permissions::{PermissionKind, check_category, check_resource};
+    if std::path::Path::new(&config.file).is_absolute() {
+        check_resource(
+            ctx,
+            PermissionKind::Run,
+            &config.file,
+            "child_process.spawn",
+        )
+    } else {
+        // A scoped rule must name the actual executable, not an unresolved
+        // PATH search or a path relative to a child-specific cwd.
+        check_category(ctx, PermissionKind::Run, "child_process.spawn")
+    }
+}
+
 fn command(config: &SpawnOptions, modes: [Stdio; 3]) -> io::Result<Command> {
     if !config.env.len().is_multiple_of(2) {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -326,6 +342,7 @@ async fn supervise(
 
 #[op]
 pub fn child_spawn<'js>(ctx: Ctx<'js>, config: SpawnOptions) -> Result<Value<'js>> {
+    check_run(ctx, &config)?;
     let modes = resolve_stdio(ctx, &config.modes)?;
     let mut cmd =
         command(&config, modes).map_err(|error| uv(ctx, &error, "spawn", Some(&config.file)))?;
@@ -608,6 +625,7 @@ pub fn child_spawn_sync<'js>(
 ) -> Result<Value<'js>> {
     // A separate runtime avoids nesting block_on inside Tuki's Tokio runtime.
     let path = config.file.clone();
+    check_run(ctx, &config)?;
     let modes = resolve_stdio(ctx, &config.modes)?;
     let worker = std::thread::spawn(move || -> io::Result<SyncResult> {
         let runtime = tokio::runtime::Builder::new_current_thread()

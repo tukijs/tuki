@@ -13,23 +13,31 @@ fn counts_toward_length(ty: &Type) -> bool {
     path.path.segments.last().is_none_or(|segment| {
         !matches!(
             segment.ident.to_string().as_str(),
-            "Ctx" | "This" | "Opt" | "Rest"
+            "Ctx" | "This" | "Opt" | "Rest" | "PermissionsContainer"
         )
     })
 }
 
 pub fn expand(mut func: ItemFn, attr: TokenStream) -> syn::Result<TokenStream> {
-    let fast = if attr.is_empty() {
-        false
+    let attribute = if attr.is_empty() {
+        None
     } else {
-        let attribute: syn::Ident = syn::parse2(attr)?;
-        if attribute != "fast" {
+        Some(syn::parse2::<syn::Meta>(attr)?)
+    };
+    let fast = matches!(&attribute, Some(syn::Meta::Path(path)) if path.is_ident("fast"));
+    let core = crate::extension::core_path();
+    let permission_checks = match attribute {
+        None => Vec::new(),
+        Some(syn::Meta::Path(path)) if path.is_ident("fast") => Vec::new(),
+        Some(syn::Meta::List(list)) if list.path.is_ident("permissions") => {
+            permission_checks(&func, &core, list.tokens)?
+        }
+        Some(other) => {
             return Err(syn::Error::new_spanned(
-                attribute,
-                "Expected #[op] or #[op(fast)]",
+                other,
+                "Expected #[op], #[op(fast)] or #[op(permissions(...))]",
             ));
         }
-        true
     };
     let name = func.sig.ident.clone();
     let vis = func.vis.clone();
@@ -60,7 +68,6 @@ pub fn expand(mut func: ItemFn, attr: TokenStream) -> syn::Result<TokenStream> {
         arguments.push(format_ident!("__tuki_arg_{index}"));
     }
 
-    let core = crate::extension::core_path();
     let call = if is_async {
         quote! {
             let __tuki_promise = #core::ops::spawn(__tuki_ctx, #name(#(#arguments),*))?;
@@ -85,6 +92,7 @@ pub fn expand(mut func: ItemFn, attr: TokenStream) -> syn::Result<TokenStream> {
                 #(
                     let #arguments = #core::values::FromArg::from_arg(__tuki_arguments)?;
                 )*
+                #(#permission_checks)*
                 #call
             })
         }
@@ -108,6 +116,114 @@ pub fn expand(mut func: ItemFn, attr: TokenStream) -> syn::Result<TokenStream> {
             }
         }
     })
+}
+
+/// Preflight checks run after native argument conversion, before the op body or
+/// async spawn. No permission attribute retains the existing op behavior.
+fn permission_checks(
+    func: &ItemFn,
+    core: &TokenStream,
+    tokens: TokenStream,
+) -> syn::Result<Vec<TokenStream>> {
+    use syn::{Expr, ExprPath, Pat, Token, parse::Parser, punctuated::Punctuated};
+    let checks = Punctuated::<Expr, Token![,]>::parse_terminated.parse2(tokens)?;
+    if checks.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &func.sig,
+            "Expected a permission name",
+        ));
+    }
+    let mut out = Vec::new();
+    let api = func.sig.ident.to_string().to_lower_camel_case();
+    let resolve_arg = |expr: &Expr| -> syn::Result<syn::Ident> {
+        let Expr::Path(ExprPath { path, .. }) = expr else {
+            return Err(syn::Error::new_spanned(
+                expr,
+                "Expected an op argument name",
+            ));
+        };
+        let ident = path
+            .get_ident()
+            .ok_or_else(|| syn::Error::new_spanned(expr, "Expected an op argument name"))?;
+        func.sig
+            .inputs
+            .iter()
+            .enumerate()
+            .find_map(|(index, input)| {
+                if let FnArg::Typed(arg) = input
+                    && let Pat::Ident(pat) = arg.pat.as_ref()
+                    && pat.ident == *ident
+                {
+                    Some(format_ident!("__tuki_arg_{index}"))
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| syn::Error::new_spanned(expr, "Unknown op argument"))
+    };
+
+    for check in checks {
+        let (path, args) = match &check {
+            Expr::Path(path) => (&path.path, Vec::new()),
+            Expr::Call(call) => {
+                let Expr::Path(path) = call.func.as_ref() else {
+                    return Err(syn::Error::new_spanned(
+                        &check,
+                        "Expected a permission name",
+                    ));
+                };
+                (
+                    &path.path,
+                    call.args
+                        .iter()
+                        .map(resolve_arg)
+                        .collect::<syn::Result<Vec<_>>>()?,
+                )
+            }
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    &check,
+                    "Expected a permission name",
+                ));
+            }
+        };
+        let name = path
+            .get_ident()
+            .ok_or_else(|| syn::Error::new_spanned(path, "Expected a permission name"))?;
+        let kind = match name.to_string().as_str() {
+            "read" => "Read",
+            "write" => "Write",
+            "net" => "Net",
+            "env" => "Env",
+            "run" => "Run",
+            "sys" => "Sys",
+            "ffi" => "Ffi",
+            "addons" => "Addons",
+            "worker" => "Worker",
+            "import" => "Import",
+            "inspector" => "Inspector",
+            _ => return Err(syn::Error::new_spanned(name, "Unknown permission")),
+        };
+        let kind_ident = format_ident!("{kind}");
+        let permission = quote!(#core::permissions::PermissionKind::#kind_ident);
+        let code = match args.as_slice() {
+            [] => quote!(#core::permissions::check_category(__tuki_ctx, #permission, #api)?;),
+            [resource] if !matches!(kind, "Worker" | "Inspector") => {
+                quote!(#core::permissions::check_resource(__tuki_ctx, #permission, ::core::convert::AsRef::<str>::as_ref(&#resource), #api)?;)
+            }
+            [host, port] if kind == "Net" => {
+                quote!(#core::permissions::check_net(__tuki_ctx, ::core::convert::AsRef::<str>::as_ref(&#host), #port, #api)?;)
+            }
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    &check,
+                    "Invalid resource arguments for permission",
+                ));
+            }
+        };
+        out.push(code);
+    }
+    Ok(out)
 }
 
 fn primitive(ty: &Type) -> syn::Result<&'static str> {

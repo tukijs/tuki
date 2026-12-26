@@ -26,9 +26,11 @@ export const isMaster = isPrimary;
 export const SCHED_NONE = 1;
 export const SCHED_RR = 2;
 export let schedulingPolicy =
-    process.env.NODE_CLUSTER_SCHED_POLICY === 'none'
+    primordials.ObjectGetOwnPropertyDescriptor(process.env, 'NODE_CLUSTER_SCHED_POLICY')?.value ===
+    'none'
         ? SCHED_NONE
-        : process.env.NODE_CLUSTER_SCHED_POLICY === 'rr'
+        : primordials.ObjectGetOwnPropertyDescriptor(process.env, 'NODE_CLUSTER_SCHED_POLICY')
+                ?.value === 'rr'
           ? SCHED_RR
           : process.platform === 'win32'
             ? SCHED_NONE

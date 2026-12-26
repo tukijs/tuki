@@ -164,7 +164,9 @@ function ciColorDepth(env: Environment): number {
 // The `getColorDepth` API got inspired by multiple sources such as
 // https://github.com/chalk/supports-color,
 // https://github.com/isaacs/color-support.
-export function getColorDepth(env: Environment = loadProcess().default.env): number {
+export function getColorDepth(
+    env: Environment = primordials.ObjectAssign({}, loadProcess().default.env),
+): number {
     // Use level 0-3 to support the same levels as `chalk` does. This is done for
     // consistency throughout the ecosystem.
     if (env.FORCE_COLOR !== undefined) {

@@ -74,6 +74,10 @@ struct PackageResolvers {
     require: PackageResolver,
     require_exact: PackageResolver,
     import_exact: PackageResolver,
+    npm_import: PackageResolver,
+    npm_require: PackageResolver,
+    npm_import_exact: PackageResolver,
+    npm_require_exact: PackageResolver,
 }
 
 impl PackageResolvers {
@@ -115,11 +119,28 @@ impl PackageResolvers {
         let require_exact = import.clone_with_options(exact_options(ResolveMode::Require));
         let import_exact = import.clone_with_options(exact_options(ResolveMode::Import));
 
+        let npm_options = |mut options: ResolveOptions| {
+            options.builtin_modules = false;
+            options.node_path = false;
+            options
+        };
+        let npm_import = import.clone_with_options(npm_options(Self::options(ResolveMode::Import)));
+        let npm_require =
+            import.clone_with_options(npm_options(Self::options(ResolveMode::Require)));
+        let npm_import_exact =
+            import.clone_with_options(npm_options(exact_options(ResolveMode::Import)));
+        let npm_require_exact =
+            import.clone_with_options(npm_options(exact_options(ResolveMode::Require)));
+
         Self {
             import,
             require,
             require_exact,
             import_exact,
+            npm_import,
+            npm_require,
+            npm_import_exact,
+            npm_require_exact,
         }
     }
 }
@@ -276,7 +297,9 @@ impl ModuleResolution {
             )
         };
 
-        if let Some(result) = self.registry.resolve(base, name) {
+        if !name.starts_with("npm:")
+            && let Some(result) = self.registry.resolve(base, name)
+        {
             return result
                 .map(str::to_owned)
                 .map_err(|cause| error("ERR_ACCESS_DENIED", cause.to_string()));
@@ -286,6 +309,17 @@ impl ModuleResolution {
             return Err(error(
                 "ERR_UNKNOWN_BUILTIN_MODULE",
                 "Unknown reserved module".into(),
+            ));
+        }
+
+        // npm: explicitly selects installed package resolution, never a builtin or
+        // another URL scheme. The canonical result is the ordinary package file URL.
+        let npm = name.strip_prefix("npm:");
+        let name = npm.unwrap_or(name);
+        if npm.is_some() && (name.starts_with(['.', '/', '#']) || name.contains([':', '\\'])) {
+            return Err(error(
+                "ERR_INVALID_MODULE_SPECIFIER",
+                "npm: requires a package specifier".into(),
             ));
         }
 
@@ -407,13 +441,20 @@ impl ModuleResolution {
         let directory = parent.parent().unwrap_or(&self.cwd);
         let resolvers = self.package_resolvers();
         let custom;
-        let resolver = match (mode, extensions) {
-            (ResolveMode::Import, _) => &resolvers.import,
-            (ResolveMode::Require, None) => &resolvers.require,
-            (ResolveMode::Require, Some(extensions)) => {
-                let mut options = PackageResolvers::options(ResolveMode::Require);
+        let resolver = match (mode, extensions, npm.is_some()) {
+            (ResolveMode::Import, _, false) => &resolvers.import,
+            (ResolveMode::Import, _, true) => &resolvers.npm_import,
+            (ResolveMode::Require, None, false) => &resolvers.require,
+            (ResolveMode::Require, None, true) => &resolvers.npm_require,
+            (ResolveMode::Require, Some(extensions), force_package) => {
+                let base = if force_package {
+                    &resolvers.npm_require
+                } else {
+                    &resolvers.require
+                };
+                let mut options = base.options().clone();
                 options.extensions = extensions.to_vec();
-                custom = resolvers.require.clone_with_options(options);
+                custom = base.clone_with_options(options);
                 &custom
             }
         };
@@ -459,6 +500,12 @@ impl ModuleResolution {
                 resolved,
                 is_runtime_module,
             }) => {
+                if npm.is_some() {
+                    return Err(error(
+                        "ERR_MODULE_NOT_FOUND",
+                        "Expected an installed package".into(),
+                    ));
+                }
                 let target = if is_runtime_module {
                     resolved.as_str()
                 } else {
@@ -492,9 +539,11 @@ impl ModuleResolution {
             ));
         }
         let resolved = if package_map {
-            let exact = match mode {
-                ResolveMode::Import => &resolvers.import_exact,
-                ResolveMode::Require => &resolvers.require_exact,
+            let exact = match (mode, npm.is_some()) {
+                (ResolveMode::Import, false) => &resolvers.import_exact,
+                (ResolveMode::Require, false) => &resolvers.require_exact,
+                (ResolveMode::Import, true) => &resolvers.npm_import_exact,
+                (ResolveMode::Require, true) => &resolvers.npm_require_exact,
             };
 
             exact

@@ -68,8 +68,12 @@ export function bytes(value: Payload): Uint8Array {
 export function length(value: Uint8Array): number {
     return TypedArrayByteLength(value);
 }
-export async function resolve(hostname: string, family: number): Promise<Address> {
-    return unwrap(await udpResolve(host(hostname), family), 'getaddrinfo');
+export async function resolve(
+    hostname: string,
+    family: number,
+    destination = 0,
+): Promise<[...Address, unknown]> {
+    return unwrap(await udpResolve(host(hostname), family, port(destination)), 'getaddrinfo');
 }
 export async function bind(options: BindOptions): Promise<[unknown, Address]> {
     return unwrap(
@@ -100,9 +104,15 @@ export async function connect(
 export async function receive(handle: unknown): Promise<[Uint8Array, Address] | undefined> {
     return unwrap(await udpReceive(handle), 'recvmsg');
 }
-export function send(handle: unknown, value: Uint8Array, hostname = '', destination = 0): boolean {
+export function send(
+    handle: unknown,
+    value: Uint8Array,
+    hostname = '',
+    destination = 0,
+    resolved?: unknown,
+): boolean {
     if (hostname !== '') port(destination, false);
-    return unwrap(udpSend(handle, value, hostname, destination), 'send');
+    return unwrap(udpSend(handle, value, hostname, destination, resolved), 'send');
 }
 export async function writable(handle: unknown): Promise<boolean> {
     return unwrap(await udpWritable(handle), 'send');

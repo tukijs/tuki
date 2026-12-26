@@ -140,7 +140,7 @@ export class Socket extends Emitter {
         return this.#family === 4 ? '127.0.0.1' : '::1';
     }
     async #resolve(host: string): Promise<string> {
-        if (this.#opts.lookup === undefined) return (await udp.resolve(host, this.#family))[0];
+        if (this.#opts.lookup === undefined) return host;
         const result = PromiseWithResolvers<string>();
         try {
             ReflectApply(this.#opts.lookup, undefined, [
@@ -355,9 +355,18 @@ export class Socket extends Emitter {
         PromisePrototypeThen(work, () => finish(), finish);
     }
     async #send(bytes: Uint8Array, destination?: number, host?: string) {
-        const ip = host === undefined ? '' : await this.#resolve(host);
+        const resolved =
+            host !== undefined && this.#opts.lookup === undefined
+                ? await udp.resolve(host, this.#family, destination ?? 0)
+                : undefined;
+        const ip =
+            resolved === undefined
+                ? host === undefined
+                    ? ''
+                    : await this.#resolve(host)
+                : resolved[0];
         const handle = this.#running();
-        while (!udp.send(handle, bytes, ip, destination ?? 0)) {
+        while (!udp.send(handle, bytes, ip, destination ?? 0, resolved?.[3])) {
             if (!(await udp.writable(handle))) throw badSocket();
             this.#check();
         }

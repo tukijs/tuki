@@ -130,11 +130,44 @@ async fn resolve(host: &str, port: u16, family: u32) -> io::Result<SocketAddr> {
         .ok_or_else(|| io::ErrorKind::AddrNotAvailable.into())
 }
 
+// A resolved destination retains its original checked hostname. Only native
+// resolution can construct this handle; callers cannot claim an arbitrary IP
+// belongs to an allowed host.
+struct ResolvedDestination {
+    host: String,
+    address: SocketAddr,
+}
+impl<'js> IntoJs<'js> for ResolvedDestination {
+    fn into_js(self, ctx: Ctx<'js>) -> Result<Value<'js>> {
+        let ip = match self.address {
+            SocketAddr::V6(addr) if addr.scope_id() != 0 => {
+                format!("{}%{}", addr.ip(), addr.scope_id())
+            }
+            addr => addr.ip().to_string(),
+        };
+        let port = u32::from(self.address.port());
+        let family = if self.address.is_ipv4() {
+            "IPv4"
+        } else {
+            "IPv6"
+        };
+        vec![
+            ip.into_js(ctx)?,
+            port.into_js(ctx)?,
+            family.into_js(ctx)?,
+            NativeObject::new(ctx, self)?.into_js(ctx)?,
+        ]
+        .into_js(ctx)
+    }
+}
+
 #[op]
-fn udp_resolve<'js>(ctx: Ctx<'js>, host: String, family: u32) -> Result<Promise<'js>> {
+fn udp_resolve<'js>(ctx: Ctx<'js>, host: String, family: u32, port: u32) -> Result<Promise<'js>> {
+    let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &host, port, "udp_resolve")?;
     let cache = tuki_core::dns_cache::cache(ctx)?;
     ops::spawn(ctx, async move {
-        let result = cache.resolve(&host, 0).await.and_then(|addresses| {
+        let result = cache.resolve(&host, port).await.and_then(|addresses| {
             addresses
                 .into_iter()
                 .find(|addr| {
@@ -144,7 +177,9 @@ fn udp_resolve<'js>(ctx: Ctx<'js>, host: String, family: u32) -> Result<Promise<
                 })
                 .ok_or_else(|| io::ErrorKind::AddrNotAvailable.into())
         });
-        Ok::<_, String>(Outcome(result.map(Address)))
+        Ok::<_, String>(Outcome(
+            result.map(|address| ResolvedDestination { host, address }),
+        ))
     })
 }
 
@@ -163,6 +198,7 @@ fn udp_bind<'js>(
     send_buffer: u32,
 ) -> Result<Promise<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &host, port, "udp_bind")?;
     ops::spawn(ctx, async move {
         let result = async {
             let addr = resolve(&host, port, family).await?;
@@ -211,6 +247,7 @@ fn udp_connect<'js>(
     family: u32,
 ) -> Result<Promise<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &host, port, "udp_connect")?;
     let cache = tuki_core::dns_cache::cache(ctx)?;
     let (socket, mut closed, referenced) = {
         let h = handle.borrow()?;
@@ -282,9 +319,31 @@ fn udp_send<'js>(
     bytes: Bytes,
     host: String,
     port: u32,
+    resolved: Option<NativeObject<'js, ResolvedDestination>>,
 ) -> Result<Value<'js>> {
+    let resolved = resolved
+        .map(|handle| -> Result<_> {
+            let destination = handle.borrow()?;
+            if u32::from(destination.address.port()) != port {
+                return Err(Error::type_error("Mismatched destination port"));
+            }
+            tuki_core::permissions::check_net(
+                ctx,
+                &destination.host,
+                destination.address.port(),
+                "udp_send",
+            )?;
+            Ok(destination.address)
+        })
+        .transpose()?;
+    if resolved.is_none() && !host.is_empty() {
+        let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+        tuki_core::permissions::check_net(ctx, &host, port, "udp_send")?;
+    }
     let socket = handle.borrow()?.socket()?;
-    let result = if host.is_empty() {
+    let result = if let Some(address) = resolved {
+        socket.try_send_to(&bytes.0, address)
+    } else if host.is_empty() {
         socket.try_send(&bytes.0)
     } else {
         literal(&host, port).and_then(|addr| socket.try_send_to(&bytes.0, addr))
@@ -472,7 +531,7 @@ fn ipv6_interface(value: &str) -> io::Result<u32> {
     index.parse().map_err(|_| invalid())
 }
 
-#[op]
+#[op(permissions(net))]
 fn udp_membership<'js>(
     ctx: Ctx<'js>,
     handle: NativeObject<'js, Handle>,
