@@ -256,16 +256,21 @@ fixture and declaration checks retain their existing configuration coverage.
 IDL converters. A test extension that the webidl descriptor grants access to exposes
 them, because standalone conformance files cannot import private modules.
 
-CI runs Linux x86-64, macOS, and Windows x86-64, in debug and release, with and without
-runtime TypeScript. Windows uses clang-cl and the Windows SDK. Every job
-prepares the compiler and caches checksum-pinned native archives through
-`.github/actions/libjs`. Cargo downloads missing archives through `libjs-sys`. Each matrix cell runs Cargo checks/tests, explicitly builds its selected
-CLI configuration, and runs conformance and WPT against that precise executable.
-Separate jobs retain minimal core, individual extensions, selected runtime features,
-formatting, type checking, and strict Clippy in both feature configurations. The
-pinned Node job runs shared tests, differentials, and npm smoke. JSON reports are
-uploaded as artifacts. Cargo uses `--no-fail-fast`, and independent suites run after
+Regular CI tests the default release configuration on Linux x86-64, macOS, and
+Windows x86-64. Linux also tests the debug and JavaScript-only release configurations,
+the minimal core, individual extensions, and selected runtime features. Windows uses
+clang-cl and the Windows SDK. Native jobs prepare the compiler and cache checksum-pinned
+native archives through `.github/actions/libjs`. Cargo downloads missing archives
+through `libjs-sys`.
+
+Each test job builds its selected CLI for conformance and WPT. The default release
+jobs reuse that executable for Node.js differential tests and npm smoke and also
+test an independent Cargo consumer. Linux debug runs strict Clippy in both feature
+configurations and checks formatting with the current CLI. JSON reports are uploaded
+as artifacts. Cargo uses `--no-fail-fast`, and independent suites can run after
 an earlier suite fails when their required build succeeded. Failures still fail the job.
+The full matrix extends JavaScript-only release and isolated extension testing to
+macOS and Windows on a weekly schedule, on manual request, and before release.
 The immutable native archive cache is shared across CI jobs. Benchmarks remain separate.
 
 `tests/libjs-expectations.json` records exact failures for the pinned engine. It matches

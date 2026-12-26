@@ -27,11 +27,21 @@ For asynchronous APIs, also test:
 
 When implementing Node.js compatibility, use differential tests against Node.js where practical.
 
-`.github/workflows/ci.yml` runs these checks on Linux x86-64 and macOS in debug and
-release, with and without TypeScript, plus the minimal core, single extensions, Node
-differential tests, and the npm suite. Every job prepares the compiler and archive cache through
-`.github/actions/libjs`. Windows x86-64 jobs use clang-cl and the Windows SDK with JIT enabled. Keep benchmarks out of CI. Gate platform-specific
-tests with `cfg` and a comment explaining why.
+Regular CI runs the default release build on Linux x86-64, macOS and Windows x86-64.
+It also runs the debug, JavaScript-only release and isolated core/extension configurations
+on Linux. Every default release job reuses its CLI for JavaScript conformance, WPT,
+Node differential tests and npm smoke, then tests an independent Cargo consumer.
+Linux debug checks both Clippy feature configurations and uses its CLI for formatting.
+The tooling job also tests documentation-only changes without compiling the runtime.
+
+The full matrix adds JavaScript-only release builds and isolated core/extension tests
+on macOS and Windows. It runs weekly, is available through manual CI dispatch with
+`full: true`, and must pass before the release workflow changes draft or published
+assets. Run `bash tools/test_components.sh` locally to reproduce the isolated feature
+tests. Native jobs prepare the compiler and archive cache through
+`.github/actions/libjs`. Windows uses clang-cl and the Windows SDK with JIT enabled.
+Keep benchmarks out of regular CI. Gate platform-specific tests with `cfg` and a
+comment explaining why.
 
 Run the relevant checks before completing changes:
 

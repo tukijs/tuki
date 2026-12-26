@@ -94,6 +94,12 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "latest=$latest" >> "$GITHUB_OUTPUT"
 
+  verify:
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      full: true
+
   build:
     needs: prepare
     if: needs.prepare.outputs.reused != 'true'
@@ -150,8 +156,8 @@ jobs:
           if-no-files-found: error
 
   draft:
-    needs: [prepare, build]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.prepare.outputs.reused == 'true')) }}
+    needs: [prepare, build, verify]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.prepare.result == 'success' && (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.prepare.outputs.reused == 'true')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
