@@ -70,6 +70,23 @@ async fn node_adapter_binds_the_global_console_to_process_streams() {
                 throw new Error('Console is not bound to Node stdio');
             }
 
+            // Exercise the underlying stream writer without replacing .write().
+            // Bypassing an idle process stream through the print op would miss this.
+            const backendChunks = [];
+            const originalBackend = process.stdout._write;
+            process.stdout._write = function (chunk, encoding, callback) {
+                backendChunks.push(Buffer.from(chunk).toString());
+                callback();
+            };
+            try {
+                console.log('stream backend');
+            } finally {
+                process.stdout._write = originalBackend;
+            }
+            if (backendChunks.join('') !== 'stream backend\n') {
+                throw new Error('The default stream writer was bypassed');
+            }
+
             const chunks = [];
             const original = process.stdout.write;
             process.stdout.write = function (chunk) {
