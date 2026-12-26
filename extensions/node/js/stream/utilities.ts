@@ -366,6 +366,8 @@ function composeDuplex(head, tail, stages) {
     composed = new Duplex({
         readable,
         writable,
+        readableObjectMode: readable && tail.readableObjectMode === true,
+        writableObjectMode: writable && head.writableObjectMode === true,
         read() {
             tail.resume?.();
         },
@@ -435,6 +437,7 @@ export function composeStreams(input, options?) {
     if (!isNodeStream(head)) {
         throw invalidArgType('streams[0]', 'a readable or writable stream', head);
     }
+    if (stages.length === 1) return head;
 
     let tail = head;
     if (stages.length > 1) {
