@@ -34,6 +34,7 @@ type DictionaryConverter<T> = import('tuki:webidl/conversions').DictionaryConver
 const loadConversions = lazyModule<Conversions>('tuki:webidl/conversions');
 let toMarkOptions: DictionaryConverter<MarkOptions> | undefined;
 let toMeasureOptions: DictionaryConverter<MeasureOptions> | undefined;
+let toObserverOptions: DictionaryConverter<ObserverOptions> | undefined;
 
 function markOptionsConverter(): DictionaryConverter<MarkOptions> {
     if (toMarkOptions === undefined) {
@@ -61,6 +62,28 @@ function measureOptionsConverter(): DictionaryConverter<MeasureOptions> {
     }
 
     return toMeasureOptions;
+}
+
+interface ObserverOptions {
+    entryTypes?: string[];
+    type?: string;
+    buffered?: boolean;
+}
+
+function observerOptionsConverter(): DictionaryConverter<ObserverOptions> {
+    if (toObserverOptions === undefined) {
+        const { createDictionaryConverter, toBoolean, toDOMString, toSequence } = loadConversions();
+        toObserverOptions = createDictionaryConverter<ObserverOptions>('PerformanceObserverInit', [
+            { key: 'buffered', converter: toBoolean },
+            {
+                key: 'entryTypes',
+                converter: (value, context) => toSequence(value, toDOMString, context),
+            },
+            { key: 'type', converter: toDOMString },
+        ]);
+    }
+
+    return toObserverOptions;
 }
 
 function string(value: unknown): string {
@@ -389,22 +412,28 @@ export class PerformanceObserver {
         });
     }
 
-    observe(options: { entryTypes?: string[]; type?: string; buffered?: boolean }) {
-        if (options === null || typeof options !== 'object')
-            throw new TypeError('Invalid observer options');
-        const single = options.type !== undefined;
-        if (single === (options.entryTypes !== undefined))
+    observe(options?: unknown) {
+        // Check the receiver before converting any user-controlled dictionary members.
+        if (!(#mode in this)) throw new TypeError('Illegal invocation');
+        const converted = observerOptionsConverter()(
+            options,
+            'PerformanceObserver.observe options',
+        );
+        const single = converted.type !== undefined;
+        if (single === (converted.entryTypes !== undefined))
             throw new TypeError('Specify type or entryTypes');
+        if (!single && converted.buffered !== undefined)
+            throw new TypeError('buffered requires type');
         const mode = single ? 'single' : 'multiple';
         if (this.#mode !== undefined && mode !== this.#mode) {
             throw new DOMException('Cannot change observer mode', 'InvalidModificationError');
         }
         this.#mode = mode;
         if (single) {
-            const type = string(options.type);
+            const type = converted.type!;
             if (!ArrayPrototypeIncludes(supported, type)) return;
             if (!ArrayPrototypeIncludes(this.#types, type)) ArrayPrototypePush(this.#types, type);
-            if (options.buffered) {
+            if (converted.buffered) {
                 for (let i = 0; i < timeline.length; i++) {
                     const entry = timeline[i];
                     if (entry.entryType === type) ArrayPrototypePush(this.#records, entry);
@@ -412,11 +441,10 @@ export class PerformanceObserver {
                 if (this.#records.length) this.#schedule();
             }
         } else {
-            if (options.buffered !== undefined) throw new TypeError('buffered requires type');
-            const types = options.entryTypes!;
+            const types = converted.entryTypes!;
             const result: string[] = [];
             for (let i = 0; i < types.length; i++) {
-                const type = string(types[i]);
+                const type = types[i];
                 if (
                     ArrayPrototypeIncludes(supported, type) &&
                     !ArrayPrototypeIncludes(result, type)
@@ -424,6 +452,8 @@ export class PerformanceObserver {
                     ArrayPrototypePush(result, type);
                 }
             }
+            // Unsupported or empty lists do not replace an existing observation.
+            if (result.length === 0) return;
             this.#types = result;
         }
         SetPrototypeAdd(observers, this);
