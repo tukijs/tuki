@@ -38,6 +38,9 @@ test('node:buffer resolves and revokes shared Blob object URLs', async () => {
         equal(resolved.size, blob.size);
         equal(resolved.type, blob.type);
         equal(await resolved.text(), 'shared contents');
+        equal(await resolveObjectURL(`${id}?foo=bar`)?.text(), 'shared contents');
+        equal(await resolveObjectURL(`${id}#foo`)?.text(), 'shared contents');
+        equal(await resolveObjectURL(`${id}?foo=bar#baz`)?.text(), 'shared contents');
         equal(resolveObjectURL('blob:null/not-registered'), undefined);
     } finally {
         URL.revokeObjectURL(id);

@@ -15,7 +15,7 @@ use tuki_core::extension;
 extension! {
     name = "url",
     dependencies = ["webidl"],
-    grants = ["node-url", "blob-url", "fetch", "http"],
+    grants = ["node", "node-url", "blob-url", "fetch", "http"],
     ops = [
         url_parse, url_can_parse, url_get, url_set, url_snapshot, url_mark,
         params_create, params_entries, params_size, params_string,
