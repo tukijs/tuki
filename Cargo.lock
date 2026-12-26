@@ -4260,6 +4260,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tuki-inspect"
+version = "0.1.0"
+dependencies = [
+ "tuki-core",
+ "tuki-transpiler",
+ "unicode-width",
+]
+
+[[package]]
 name = "tuki-macros"
 version = "0.1.0"
 dependencies = [
@@ -4300,7 +4309,6 @@ dependencies = [
  "tuki-transpiler",
  "tuki-wasm",
  "tuki-workers",
- "unicode-width",
  "windows-sys 0.61.2",
 ]
 
@@ -4326,6 +4334,7 @@ dependencies = [
  "tuki-fetch",
  "tuki-fs",
  "tuki-http",
+ "tuki-inspect",
  "tuki-napi",
  "tuki-node",
  "tuki-performance",

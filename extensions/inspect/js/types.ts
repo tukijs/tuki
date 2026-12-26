@@ -1,9 +1,6 @@
 import { primordials } from 'tuki:core/primordials';
-import {
-    isCryptoKey as cryptoKeyBrand,
-    isKeyObject as keyObjectBrand,
-} from 'tuki:node/util-brands';
-import { utilTypeBrand } from 'tuki:node/ops';
+import { isCryptoKey as cryptoKeyBrand, isKeyObject as keyObjectBrand } from 'tuki:inspect/brands';
+import { utilTypeBrand } from 'tuki:inspect/ops';
 const {
     ArrayBufferIsView,
     ArrayBufferByteLength,

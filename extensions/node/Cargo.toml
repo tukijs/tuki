@@ -19,7 +19,6 @@ libloading = "=0.8.9"
 libsqlite3-sys = { version = "=0.39.1", features = ["bundled"] }
 serde_json = "1"
 socket2 = "0.6"
-unicode-width = "0.2.3"
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "process", "io-util", "net"] }
 
 [target.'cfg(unix)'.dependencies]

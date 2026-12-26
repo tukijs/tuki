@@ -1,7 +1,14 @@
 import { lazyModule } from 'tuki:core/lazy';
 import { commonjsBuiltin } from 'tuki:core/ops';
-import { navigatorIdentity, osAvailableParallelism } from 'tuki:node/ops';
+import { navigatorIdentity, osAvailableParallelism, processCwd } from 'tuki:node/ops';
 import { primordials } from 'tuki:core/primordials';
+import { registerInspectCwd } from 'tuki:inspect/config';
+
+registerInspectCwd(() => {
+    const process = globalThis.process;
+
+    return typeof process?.cwd === 'function' ? process.cwd() : processCwd();
+});
 
 const {
     ObjectDefineProperty,

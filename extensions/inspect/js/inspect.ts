@@ -1,17 +1,16 @@
 // Port of Node's lib/internal/util/inspect.js. The structure follows Node so that changes
 // upstream can be carried over. Differences are noted where Tuki lacks an engine hook.
-import types from 'node:util/types';
+import types from 'tuki:inspect/types';
 import { isBuiltinModule } from 'tuki:core/ops';
 import { primordials } from 'tuki:core/primordials';
-import { invalidArgType, validateObject, validateString } from 'tuki:node/errors';
+import { invalidArgType, validateObject, validateString } from 'tuki:inspect/errors';
 import {
-    processCwd,
     utilPreviewEntries,
     utilPromiseDetails,
     utilProxyDetails,
     utilStringWidth,
-} from 'tuki:node/ops';
-import { byteLengthOf } from 'tuki:encoding/bytes';
+} from 'tuki:inspect/ops';
+import { inspectCwd } from 'tuki:inspect/config';
 
 const {
     Array,
@@ -20,6 +19,8 @@ const {
     WeakSet,
     TypedArray,
     ArrayBuffer,
+    ArrayBufferByteLength,
+    SharedArrayBufferByteLength,
     ArrayIsArray,
     ArrayPrototypeForEach,
     DatePrototypeToString,
@@ -397,16 +398,6 @@ const BuiltinModule = {
     exists: isBuiltinModule,
 };
 
-// Read the global process at call time, as Node does, so that a replaced `process.cwd()`
-// decides which stack frames are dimmed.
-const process = {
-    cwd() {
-        const globalProcess = globalThis.process;
-
-        return typeof globalProcess?.cwd === 'function' ? globalProcess.cwd() : processCwd();
-    },
-};
-
 const kValidateObjectAllowArray = 1;
 
 function validateInspectOptions(value, name, flags) {
@@ -421,12 +412,18 @@ function validateInspectOptions(value, name, flags) {
     validateObject(value, name);
 }
 
-const builtInObjects = new SafeSet(
-    ArrayPrototypeFilter(
-        ObjectGetOwnPropertyNames(globalThis),
-        (e) => RegExpPrototypeExec(/^[A-Z][a-zA-Z0-9]+$/, e) !== null,
-    ),
-);
+const builtInObjects = new SafeSet();
+
+export function refreshBuiltinObjectNames(): void {
+    const names = ObjectGetOwnPropertyNames(globalThis);
+    for (let i = 0; i < names.length; i++) {
+        if (RegExpPrototypeExec(/^[A-Z][a-zA-Z0-9]+$/, names[i]) !== null) {
+            builtInObjects.add(names[i]);
+        }
+    }
+}
+
+refreshBuiltinObjectNames();
 
 // https://tc39.es/ecma262/#sec-IsHTMLDDA-internal-slot
 const isUndetectableObject = (v) => typeof v === 'undefined' && v !== undefined;
@@ -1462,10 +1459,10 @@ function formatRaw(ctx, value, recurseTimes, typedArray?) {
             if (typedArray === undefined) {
                 formatter = formatArrayBuffer;
             } else if (keys.length === 0 && protoProps === undefined) {
-                return (
-                    prefix +
-                    `{ [byteLength]: ${formatNumber(ctx.stylize, byteLengthOf(value), false)} }`
-                );
+                const byteLength = isArrayBuffer(value)
+                    ? ArrayBufferByteLength(value)
+                    : SharedArrayBufferByteLength(value);
+                return prefix + `{ [byteLength]: ${formatNumber(ctx.stylize, byteLength, false)} }`;
             }
             braces[0] = `${prefix}{`;
             extraKeys = ['byteLength'];
@@ -2040,7 +2037,7 @@ function markCwd(ctx, line, workingDirectory) {
 function safeGetCWD() {
     let workingDirectory;
     try {
-        workingDirectory = process.cwd();
+        workingDirectory = inspectCwd();
     } catch {
         return;
     }

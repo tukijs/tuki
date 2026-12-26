@@ -496,11 +496,10 @@ is set. Explicit `process.exit()` stops immediately and can discard pending asyn
 output and callbacks. It does not flush asynchronous streams.
 
 The global `console` reads its streams lazily from `process.stdout` and `process.stderr`,
-like Node. Until a script reads those properties, console output goes straight to the host
-descriptors without creating stream objects. Afterwards the console writes through the
-streams whenever that is observable, for example when `write` was replaced, chunks are
-queued or the stream is corked. Assigning `console._stdout` or `console._stderr` redirects
-the global console. Process warnings are written with `console.error()`, as in Node.
+like Node, and writes through those streams when available. Assigning `console._stdout`
+or `console._stderr` redirects the global console. Process warnings are written with
+`console.error()`, as in Node. A console-only runtime writes through a native operation
+without installing Node.
 
 Unix pending reads and writes use cancellable readiness waits and leave host descriptor
 flags unchanged. Embedders must coordinate access to shared stdin and pipe output across
@@ -509,8 +508,7 @@ implementations. `node:tty` handles terminal mode.
 
 ### Terminal colors
 
-Until a script reads `process.stdout` or `process.stderr`, the global `console` colors its
-output when Node would, using the runtime's environment:
+The global `console` uses Node's stream color detection and the runtime's environment:
 
 1. `FORCE_COLOR` set to an empty string, `1`, `2`, `3`, or `true` enables colors, even for
    pipes. Any other value, including `0`, disables them.
@@ -520,9 +518,7 @@ output when Node would, using the runtime's environment:
    TeamCity 9.1 or later, known `TERM_PROGRAM` values, `COLORTERM`, and Node's list of `TERM`
    names enable colors.
 
-Once the process streams exist, the console asks the stream it writes to, as Node does. A
-set `FORCE_COLOR` still decides first, and otherwise the stream's `isTTY` and
-`getColorDepth()` decide. `tty.WriteStream#getColorDepth()` and `hasColors()` follow Node's
+A set `FORCE_COLOR` decides first. Otherwise the stream's `isTTY` and `getColorDepth()` decide. `tty.WriteStream#getColorDepth()` and `hasColors()` follow Node's
 detection rules.
 
 An embedded runtime with an empty environment colors terminal output only through these

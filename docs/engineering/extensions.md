@@ -49,6 +49,18 @@ Prefer shared implementations when Web APIs and Node.js APIs require equivalent 
 
 Do not expose internal native operations directly to userland.
 
+## Console
+
+The `console` extension depends on `inspect`, not `node`. The inspector owns the shared
+value formatter, argument validators, brands and native inspection operations. Node's
+private utilities and public `node:util/types` re-export the same implementation.
+
+Console writes to a sink with a callable `write()` method or a function receiving a
+newline-terminated string. The global console uses the native print operation until
+the optional `node-console` descriptor configures its process streams, warnings,
+diagnostics and colors. The standard runtime installs this adapter when both features
+are enabled. Do not import private Node modules directly from the console extension.
+
 ## Web IDL
 
 The `webidl` extension owns Web IDL conversions in `tuki:webidl/conversions` and interface
