@@ -114,7 +114,7 @@ fn write_file(
         ));
     }
 
-    let mut file = access.run(|| open(Path::new(path), flags, mode))?;
+    let mut file = access.open(Path::new(path), || open(Path::new(path), flags, mode))?;
 
     file.write_all(bytes)
         .map_err(|error| FsError::without_path(error, "write"))
@@ -131,7 +131,7 @@ fn read_file(
         return embedded::read_file(vfs, Path::new(path), flags);
     }
 
-    let mut file = access.run(|| open(Path::new(path), flags, 0o666))?;
+    let mut file = access.open(Path::new(path), || open(Path::new(path), flags, 0o666))?;
     let mut bytes = Vec::new();
 
     file.read_to_end(&mut bytes)

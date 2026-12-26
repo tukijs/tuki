@@ -47,7 +47,7 @@ declare module 'tuki:node/ops' {
     export function navigatorIdentity(): [string, string, string];
     export function processCwd(): string;
     export function processChdir(directory: string): void;
-    export function processCredentials(): number[];
+    export function processCredentials(kind: string): number[];
     export function processGroups(): number[];
     export function processDlopen(module: object, filename: string): void;
     export function seaAsset(key: string): ArrayBuffer | undefined;

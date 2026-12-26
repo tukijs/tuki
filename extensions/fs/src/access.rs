@@ -68,6 +68,40 @@ impl Access {
         }
     }
 
+    pub(crate) fn open<T>(
+        &self,
+        path: &Path,
+        operation: impl FnOnce() -> FsResult<T>,
+    ) -> FsResult<T> {
+        if !self.policy.is_enabled() {
+            return operation();
+        }
+        let gate = permissions::PATH_GATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for (kind, name) in &self.paths {
+            self.check_current(*kind, Path::new(name))?;
+        }
+        if std::fs::metadata(path).is_ok_and(|metadata| !metadata.is_file() && !metadata.is_dir()) {
+            // Special files can block while opening or expose capabilities
+            // unrelated to the pathname. Require full grants and do not
+            // serialize their potentially blocking open against other opens.
+            if self
+                .paths
+                .iter()
+                .any(|(kind, _)| !self.policy.allows_all(*kind))
+            {
+                return Err(FsError::denied(
+                    "Special files require category-wide access".into(),
+                    path,
+                ));
+            }
+            drop(gate);
+            return operation();
+        }
+        operation()
+    }
+
     pub(crate) fn run<T>(&self, operation: impl FnOnce() -> FsResult<T>) -> FsResult<T> {
         if !self.policy.is_enabled() {
             return operation();

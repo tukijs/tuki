@@ -345,8 +345,9 @@ pub fn process_chdir(ctx: Ctx<'_>, directory: String) -> Result<()> {
 
 /// Real and effective user and group ids, in that order. Windows has none, and the
 /// JavaScript API does not define these functions there.
-#[tuki_core::op]
-pub fn process_credentials() -> Vec<f64> {
+#[tuki_core::op(permissions(sys(kind)))]
+pub fn process_credentials(kind: String) -> Vec<f64> {
+    let _ = kind;
     #[cfg(unix)]
     {
         // SAFETY: these calls only read the credentials of the current process.
@@ -367,7 +368,13 @@ pub fn process_credentials() -> Vec<f64> {
 
 /// Supplementary group ids, followed by the effective group id like libuv.
 #[tuki_core::op]
-pub fn process_groups() -> Result<Vec<f64>> {
+pub fn process_groups(ctx: Ctx<'_>) -> Result<Vec<f64>> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "gid",
+        "process.getgroups",
+    )?;
     #[cfg(unix)]
     {
         // SAFETY: a zero-sized query returns the group count without writing.

@@ -426,16 +426,16 @@ export let getgroups: (() => number[]) | undefined;
 
 if (platform !== 'win32') {
     getuid = function getuid() {
-        return processCredentials()[0];
+        return processCredentials('uid')[0];
     };
     geteuid = function geteuid() {
-        return processCredentials()[1];
+        return processCredentials('uid')[1];
     };
     getgid = function getgid() {
-        return processCredentials()[2];
+        return processCredentials('gid')[2];
     };
     getegid = function getegid() {
-        return processCredentials()[3];
+        return processCredentials('gid')[3];
     };
     getgroups = function getgroups() {
         return processGroups();

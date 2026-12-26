@@ -1010,6 +1010,17 @@ fn tcp_bind_path<'js>(
     writable_all: bool,
 ) -> Result<Promise<'js>> {
     #[cfg(unix)]
+    let policy = tuki_core::permissions::current(ctx)?;
+    #[cfg(unix)]
+    let path = if policy.is_enabled() {
+        std::path::absolute(path)?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Error::type_error("Invalid socket path"))?
+    } else {
+        path
+    };
+    #[cfg(unix)]
     tuki_core::permissions::check_resource(
         ctx,
         tuki_core::permissions::PermissionKind::Write,
@@ -1017,6 +1028,23 @@ fn tcp_bind_path<'js>(
         "net.listen",
     )?;
     ops::spawn(ctx, async move {
+        #[cfg(unix)]
+        let _gate = policy.is_enabled().then(|| {
+            tuki_core::permissions::PATH_GATE
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+        });
+        #[cfg(unix)]
+        if !policy.allows_all(tuki_core::permissions::PermissionKind::Write) {
+            let descriptor = tuki_core::permissions::PermissionDescriptor::new(
+                tuki_core::permissions::PermissionKind::Write,
+                &path,
+            )
+            .map_err(|e| e.to_string())?;
+            if !policy.query(&descriptor).granted() {
+                return Err(format!("Requires {descriptor}"));
+            }
+        }
         let result = stream::bind_path(&path, backlog, readable_all, writable_all).map(Bound);
         Ok::<_, String>(Io(result))
     })
@@ -1029,6 +1057,17 @@ fn tcp_connect_path_start<'js>(
     referenced: bool,
 ) -> Result<Value<'js>> {
     #[cfg(unix)]
+    let policy = tuki_core::permissions::current(ctx)?;
+    #[cfg(unix)]
+    let path = if policy.is_enabled() {
+        std::path::absolute(path)?
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Error::type_error("Invalid socket path"))?
+    } else {
+        path
+    };
+    #[cfg(unix)]
     tuki_core::permissions::check_resource(
         ctx,
         tuki_core::permissions::PermissionKind::Read,
@@ -1039,13 +1078,44 @@ fn tcp_connect_path_start<'js>(
     let (promise, task) = ops::spawn_tracked(
         ctx,
         async move {
+            #[cfg(unix)]
+            let connect = async {
+                use std::future::Future;
+                use tuki_core::permissions::{PATH_GATE, PermissionDescriptor, PermissionKind};
+                let mut first = true;
+                let mut future = std::pin::pin!(stream::connect_path(&path));
+                // UnixStream::connect initiates the OS connection on the first
+                // poll. Guard that poll without holding a lock across await.
+                std::future::poll_fn(|cx| {
+                    if std::mem::take(&mut first) {
+                        let _gate = policy
+                            .is_enabled()
+                            .then(|| PATH_GATE.lock().unwrap_or_else(|e| e.into_inner()));
+                        if !policy.allows_all(PermissionKind::Read) {
+                            let authorized = PermissionDescriptor::new(PermissionKind::Read, &path)
+                                .is_ok_and(|descriptor| policy.query(&descriptor).granted());
+                            if !authorized {
+                                return std::task::Poll::Ready(Err(
+                                    std::io::ErrorKind::PermissionDenied.into(),
+                                ));
+                            }
+                        }
+                        future.as_mut().poll(cx)
+                    } else {
+                        future.as_mut().poll(cx)
+                    }
+                })
+                .await
+            };
+            #[cfg(not(unix))]
+            let connect = stream::connect_path(&path);
             let result = if *closed.borrow() {
                 Ok(None)
             } else {
                 tokio::select! {
                     biased;
                     _ = closed.changed() => Ok(None),
-                    result = stream::connect_path(&path) => result.map(Some),
+                    result = connect => result.map(Some),
                 }
             };
             Ok::<_, String>(Io(result))

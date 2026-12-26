@@ -180,7 +180,9 @@ pub fn fd_open(ctx: Ctx<'_>, path: String, flags: i32, mode: u32) -> Result<u32>
     let table = table(ctx)?;
     let vfs = tuki_core::vfs::current(ctx)?;
     access
-        .run(|| open_handle(vfs, Path::new(&path), flags, mode))
+        .open(Path::new(&path), || {
+            open_handle(vfs, Path::new(&path), flags, mode)
+        })
         .and_then(|handle| insert(&table, handle))
         .map_err(|e| e.throw(ctx))
 }
@@ -200,7 +202,9 @@ pub fn fd_open_async<'js>(
         tokio::task::spawn_blocking(move || {
             Outcome(
                 access
-                    .run(|| open_handle(vfs, Path::new(&path), flags, mode))
+                    .open(Path::new(&path), || {
+                        open_handle(vfs, Path::new(&path), flags, mode)
+                    })
                     .and_then(|handle| insert(&table, handle)),
             )
         })

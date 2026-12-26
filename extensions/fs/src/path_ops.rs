@@ -873,7 +873,7 @@ fn symlink(target: &Path, path: &Path, kind: u32) -> io::Result<()> {
 
 #[allow(clippy::too_many_arguments)] // Native path operations share one dispatch function.
 fn execute(
-    access: &crate::access::Access,
+    authorization: &crate::access::Access,
     vfs: Option<&Vfs>,
     operation: u32,
     path_text: &str,
@@ -906,7 +906,7 @@ fn execute(
             .syscall("lstat", path)
             .map(|metadata| Output::Stats(stats(&metadata))),
         READDIR => read_dir(path),
-        MKDIR if flags & 1 != 0 => mkdir_recursive(access, path, mode),
+        MKDIR if flags & 1 != 0 => mkdir_recursive(authorization, path, mode),
         MKDIR => done(create_directory(path, mode), "mkdir"),
         REALPATH => realpath(path, flags & 1 != 0),
         READLINK => fs::read_link(path)

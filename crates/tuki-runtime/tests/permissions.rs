@@ -203,3 +203,41 @@ async fn http2_connection_requires_network_permission() {
         .await
         .unwrap();
 }
+
+#[cfg(feature = "standard")]
+#[tokio::test]
+async fn udp_send_accepts_scoped_hostname_and_port() {
+    let receiver = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let port = receiver.local_addr().unwrap().port();
+    let policy = PermissionsContainer::builder()
+        .allow(PermissionDescriptor::new(PermissionKind::Net, "0.0.0.0:0").unwrap())
+        .allow(
+            PermissionDescriptor::new(PermissionKind::Net, &format!("localhost:{port}")).unwrap(),
+        )
+        .build();
+    let fixture = support::Fixture::new();
+    let mut runtime = builder().permissions(policy).build().unwrap();
+    fixture
+        .run_entry(
+            &mut runtime,
+            "entry.mjs",
+            &format!(
+                r#"
+        import {{ createSocket }} from 'node:dgram';
+        const socket = createSocket('udp4');
+        await new Promise((resolve, reject) => {{
+            socket.send('ok', {port}, 'localhost', error => error ? reject(error) : resolve());
+        }});
+        await new Promise(resolve => socket.close(resolve));
+    "#
+            ),
+        )
+        .await
+        .unwrap();
+    let mut data = [0; 8];
+    assert_eq!(receiver.recv_from(&mut data).unwrap().0, 2);
+    assert_eq!(&data[..2], b"ok");
+}
