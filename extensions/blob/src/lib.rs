@@ -21,6 +21,7 @@ use tuki_core::{
     },
 };
 use tuki_streams::native::{Bytes, readable_handle};
+use tuki_url_native::Url;
 
 pub use data::{BlobData, BlobHandle};
 
@@ -276,7 +277,16 @@ fn object_url_revoke(ctx: Ctx<'_>, url: String) -> Result<()> {
 /// Resolve an object URL to its shared Blob handle, size, and MIME type.
 #[op]
 fn object_url_resolve<'js>(ctx: Ctx<'js>, url: String) -> Result<Vec<Value<'js>>> {
-    let Some((data, mime_type)) = resolve_object_url_with_type(ctx, &url)? else {
+    let Ok(mut parsed) = Url::parse(&url, None) else {
+        return Ok(Vec::new());
+    };
+    if parsed.protocol() != "blob:" {
+        return Ok(Vec::new());
+    }
+    parsed.set_search(None);
+    parsed.set_hash(None);
+
+    let Some((data, mime_type)) = resolve_object_url_with_type(ctx, parsed.href())? else {
         return Ok(Vec::new());
     };
     let size = data.size() as f64;

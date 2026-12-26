@@ -28,7 +28,6 @@ import { byteLengthOf, nativeBytes, isArrayBuffer, isUint8Array } from 'tuki:enc
 import { atob, btoa, TextEncoder } from 'tuki:encoding/mod';
 import { Blob, File, createBlob } from 'tuki:blob/interfaces';
 import { objectUrlResolve } from 'tuki:blob/ops';
-import { urlGet, urlParse, urlSet } from 'tuki:url/ops';
 import {
     bufferOutOfBounds,
     codedError,
@@ -1999,13 +1998,7 @@ export function isAscii(input) {
 }
 
 export function resolveObjectURL(id) {
-    const parsed = urlParse(`${id}`);
-    if (parsed === null || urlGet(parsed, 'protocol') !== 'blob:') return undefined;
-
-    urlSet(parsed, 'search', '');
-    urlSet(parsed, 'hash', '');
-
-    const record = objectUrlResolve(urlGet(parsed, 'href'));
+    const record = objectUrlResolve(`${id}`);
     if (record.length === 0) return undefined;
     return createBlob(record[0], record[1], record[2]);
 }
