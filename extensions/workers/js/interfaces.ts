@@ -175,9 +175,13 @@ export function transferables(options: unknown): Transfer {
 
 /** Detach what a successful send transferred. */
 export function completeTransfer(transfer: Transfer): void {
-    for (const port of transfer.ports) detachMessagePort(port);
+    for (let index = 0; index < transfer.ports.length; index++) {
+        detachMessagePort(transfer.ports[index]);
+    }
 
-    for (const buffer of transfer.buffers) ArrayBufferPrototypeTransfer(buffer);
+    for (let index = 0; index < transfer.buffers.length; index++) {
+        ArrayBufferPrototypeTransfer(transfer.buffers[index]);
+    }
 }
 
 // A transferred port no longer owns its channel, which belongs to the receiving port.
@@ -189,12 +193,15 @@ function detachMessagePort(port: object): void {
 // A message posted from a closed port is dropped after its transfer list is detached, so
 // the ports it lists close and its buffers are detached.
 function discardTransfer(transfer: Transfer): void {
-    for (const port of transfer.ports) {
+    for (let index = 0; index < transfer.ports.length; index++) {
+        const port = transfer.ports[index];
         WeakMapPrototypeDelete(portIds, port);
         receiverOfPort(port)?.close();
     }
 
-    for (const buffer of transfer.buffers) ArrayBufferPrototypeTransfer(buffer);
+    for (let index = 0; index < transfer.buffers.length; index++) {
+        ArrayBufferPrototypeTransfer(transfer.buffers[index]);
+    }
 }
 
 type Packet = { kind: string; value?: any; ports?: object[] };

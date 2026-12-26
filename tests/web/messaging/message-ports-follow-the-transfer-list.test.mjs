@@ -66,3 +66,22 @@ test('posting from a closed port still detaches its transfer list', () => {
     assertDetached(port1);
     assertDetached(port2);
 });
+
+test('posting from a closed port preserves transfer semantics with a replaced iterator', () => {
+    const { port1, port2 } = new MessageChannel();
+    const buffer = new ArrayBuffer(8);
+    const iterator = Array.prototype[Symbol.iterator];
+    port1.close();
+
+    try {
+        Array.prototype[Symbol.iterator] = () => {
+            throw new Error('unexpected array iteration');
+        };
+        port1.postMessage(0, [buffer]);
+    } finally {
+        Array.prototype[Symbol.iterator] = iterator;
+        port2.close();
+    }
+
+    equal(buffer.byteLength, 0);
+});

@@ -84,3 +84,26 @@ test('a port cannot be transferred through itself', () => {
         port2.close();
     }
 });
+
+test('transferring a buffer does not invoke a replaced Array iterator', () => {
+    const { port1, port2 } = new MessageChannel();
+    const buffer = new ArrayBuffer(8);
+    const iterator = Array.prototype[Symbol.iterator];
+
+    try {
+        Array.prototype[Symbol.iterator] = () => {
+            throw new Error('unexpected array iteration');
+        };
+        port1.postMessage(buffer, [buffer]);
+    } finally {
+        Array.prototype[Symbol.iterator] = iterator;
+        port1.close();
+    }
+
+    try {
+        assert.equal(buffer.byteLength, 0);
+        assert.equal(receiveMessageOnPort(port2).message.byteLength, 8);
+    } finally {
+        port2.close();
+    }
+});
