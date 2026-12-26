@@ -26,7 +26,8 @@ import { primordials } from 'tuki:core/primordials';
 import { captureStackFrames, commonjsBuiltin } from 'tuki:core/ops';
 import { byteLengthOf, nativeBytes, isArrayBuffer, isUint8Array } from 'tuki:encoding/bytes';
 import { atob, btoa, TextEncoder } from 'tuki:encoding/mod';
-import { Blob, File } from 'tuki:blob/interfaces';
+import { Blob, File, createBlob } from 'tuki:blob/interfaces';
+import { objectUrlResolve } from 'tuki:blob/ops';
 import {
     bufferOutOfBounds,
     codedError,
@@ -1996,6 +1997,12 @@ export function isAscii(input) {
     return validateBytes(validateBinaryInput(input), false);
 }
 
+export function resolveObjectURL(id) {
+    const record = objectUrlResolve(`${id}`);
+    if (record.length === 0) return undefined;
+    return createBlob(record[0], record[1], record[2]);
+}
+
 function wrap(value) {
     return ObjectSetPrototypeOf(value, FastBuffer.prototype);
 }
@@ -2013,6 +2020,7 @@ const bufferModule = {
     kStringMaxLength,
     isUtf8,
     isAscii,
+    resolveObjectURL,
 };
 
 ObjectDefineProperties(bufferModule, {

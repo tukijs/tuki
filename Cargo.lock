@@ -4090,6 +4090,7 @@ dependencies = [
  "tuki-core",
  "tuki-streams",
  "tuki-transpiler",
+ "tuki-url-native",
  "uuid",
 ]
 

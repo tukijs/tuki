@@ -11,5 +11,6 @@ export {
     INSPECT_MAX_BYTES,
     isUtf8,
     isAscii,
+    resolveObjectURL,
     default,
 } from 'tuki:node/buffer';

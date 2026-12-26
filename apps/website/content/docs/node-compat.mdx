@@ -92,6 +92,10 @@ messages, offset checks and encoding names. `Buffer.alloc()` zero-fills.
 `Buffer.allocUnsafe()` still allocates zero-initialized memory, because Tuki does not expose
 uninitialized memory to JavaScript. `--zero-fill-buffers` is accepted and changes nothing.
 
+`node:buffer.resolveObjectURL(id)` resolves a Blob URL created by `URL.createObjectURL()`.
+It returns a Blob that shares the registered data, or `undefined` after the URL is revoked
+or when the URL is unknown.
+
 The size limits come from LibJS rather than V8. `buffer.constants.MAX_LENGTH` is 2<sup>32</sup>
 bytes, the largest ArrayBuffer LibJS creates, and `buffer.constants.MAX_STRING_LENGTH` is
 2<sup>32</sup> - 2 code units. Decoding a buffer into a longer string throws

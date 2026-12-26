@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 tuki-core = { path = "../../crates/tuki-core", default-features = false }
+tuki-url-native = { path = "../../crates/tuki-url-native" }
 tuki-streams = { path = "../streams" }
 base64 = "0.23.1"
 getrandom = "0.4.4"

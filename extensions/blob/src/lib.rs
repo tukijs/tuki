@@ -16,10 +16,12 @@ use tuki_core::{
     extension, op, state,
     structured_data::{mark_serializable, register_serializable},
     values::{
-        Array, Ctx, Error, FromJs, Function, NativeObject, Object, Result, Uint8Array, Value,
+        Array, Ctx, Error, FromJs, Function, IntoJs, NativeObject, Object, Result, Uint8Array,
+        Value,
     },
 };
 use tuki_streams::native::{Bytes, readable_handle};
+use tuki_url_native::Url;
 
 pub use data::{BlobData, BlobHandle};
 
@@ -272,6 +274,31 @@ fn object_url_revoke(ctx: Ctx<'_>, url: String) -> Result<()> {
     Ok(())
 }
 
+/// Resolve an object URL to its shared Blob handle, size, and MIME type.
+#[op]
+fn object_url_resolve<'js>(ctx: Ctx<'js>, url: String) -> Result<Vec<Value<'js>>> {
+    let Ok(mut parsed) = Url::parse(&url, None) else {
+        return Ok(Vec::new());
+    };
+    if parsed.protocol() != "blob:" {
+        return Ok(Vec::new());
+    }
+    parsed.set_search(None);
+    parsed.set_hash(None);
+
+    let Some((data, mime_type)) = resolve_object_url_with_type(ctx, parsed.href())? else {
+        return Ok(Vec::new());
+    };
+    let size = data.size() as f64;
+    let blob = NativeObject::new(ctx, data)?;
+
+    Ok(vec![
+        blob.into_js(ctx)?,
+        ctx.number(size),
+        ctx.string(&mime_type),
+    ])
+}
+
 extension! {
     name = "blob",
     dependencies = ["webidl", "encoding", "streams", "events"],
@@ -289,6 +316,7 @@ extension! {
         blob_mark_serializable,
         object_url_create,
         object_url_revoke,
+        object_url_resolve,
     ],
     modules = {
         tuki {
