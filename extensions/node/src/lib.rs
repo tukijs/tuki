@@ -63,8 +63,29 @@ fn parse_env_entries(content: String) -> Vec<String> {
         .collect()
 }
 
-#[op(permissions(read(path)))]
+#[op]
 fn read_env_file(ctx: Ctx<'_>, path: String) -> values::Result<String> {
+    use tuki_core::permissions::{self, PermissionDescriptor, PermissionKind};
+    let policy = permissions::current(ctx)?;
+    let path = if policy.is_enabled() {
+        std::path::absolute(path)?.to_string_lossy().into_owned()
+    } else {
+        path
+    };
+    permissions::check_resource(ctx, PermissionKind::Read, &path, "process.loadEnvFile")?;
+    let _gate = policy.is_enabled().then(|| {
+        permissions::PATH_GATE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    });
+    if !policy.allows_all(PermissionKind::Read) {
+        let desc = PermissionDescriptor::new(PermissionKind::Read, &path)?;
+        if !policy.query(&desc).granted() {
+            return Err(
+                values::Error::message(format!("Requires {desc}")).with_code("ERR_ACCESS_DENIED")
+            );
+        }
+    }
     let bytes = std::fs::read(&path)
         .map_err(|error| uv::throw_context(ctx, &error, "open", Some(&path), None))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())

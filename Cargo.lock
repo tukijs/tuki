@@ -4361,6 +4361,7 @@ dependencies = [
 name = "tuki-runtime-api"
 version = "0.1.0"
 dependencies = [
+ "tokio",
  "tuki-core",
  "tuki-transpiler",
 ]

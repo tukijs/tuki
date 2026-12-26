@@ -598,9 +598,7 @@ fn main() {
         }
     };
     if policy.is_enabled() {
-        // Draft implementation: remove this warning only after complete native
-        // capability coverage has been reviewed.
-        eprintln!("Warning: permission enforcement is experimental and incomplete.");
+        eprintln!("Warning: permissions are experimental and are not an OS sandbox.");
         if cli.watch {
             eprintln!("--watch is not supported with permissions yet");
             std::process::exit(1);

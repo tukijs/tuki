@@ -203,7 +203,6 @@ pub fn process_check_env(name: String) {
 fn node_scope(scope: &str) -> &'static [tuki_core::permissions::PermissionKind] {
     use tuki_core::permissions::PermissionKind::*;
     match scope {
-        "fs" => &[Read, Write],
         "fs.read" => &[Read],
         "fs.write" => &[Write],
         "child" => &[Run],

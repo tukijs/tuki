@@ -207,8 +207,12 @@ export class Channel {
 }
 
 export function attachParent(handle: unknown): void {
-    const advanced = process.env.TUKI_IPC_SERIALIZATION === 'advanced';
-    delete process.env.TUKI_IPC_SERIALIZATION;
+    const serialization = primordials.ObjectGetOwnPropertyDescriptor(
+        process.env,
+        'TUKI_IPC_SERIALIZATION',
+    )?.value;
+    const advanced = serialization === 'advanced';
+    if (serialization !== undefined) delete process.env.TUKI_IPC_SERIALIZATION;
     const channel = new Channel(handle, process, noop, closeProcessIpc, advanced);
     installProcessIpc(channel);
     // Child IPC is initially unreferenced, as in Node. A message or disconnect

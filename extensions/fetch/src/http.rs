@@ -262,6 +262,7 @@ async fn file_response(
     mut url: Url,
     method: Method,
     headers: HeaderMap,
+    permissions: tuki_core::permissions::PermissionsContainer,
 ) -> std::result::Result<LocalResponse, String> {
     if method != Method::GET && method != Method::HEAD {
         return Err("File URLs require GET or HEAD".into());
@@ -275,17 +276,33 @@ async fn file_response(
     url.set_fragment(None);
     let path =
         tuki_core::module_loader::identity::file_path(url.as_str()).map_err(|e| e.to_string())?;
-    // Avoid opening directories, devices or FIFOs as ordinary response bodies.
-    if !tokio::fs::metadata(&path)
-        .await
-        .map_err(|e| e.to_string())?
-        .is_file()
-    {
-        return Err("Expected a regular file".into());
-    }
-    let mut file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|e| e.to_string())?;
+    // Authorize and open together on the blocking pool. A restricted runtime's
+    // path mutations cannot interleave between these two operations.
+    let open_path = path.clone();
+    let file = tokio::task::spawn_blocking(move || {
+        use tuki_core::permissions::{PATH_GATE, PermissionDescriptor, PermissionKind};
+        let _gate = permissions
+            .is_enabled()
+            .then(|| PATH_GATE.lock().unwrap_or_else(|e| e.into_inner()));
+        if !permissions.allows_all(PermissionKind::Read) {
+            let path = open_path.to_str().ok_or("Invalid file path")?;
+            let descriptor =
+                PermissionDescriptor::new(PermissionKind::Read, path).map_err(|e| e.to_string())?;
+            if !permissions.query(&descriptor).granted() {
+                return Err(format!("Requires {descriptor}"));
+            }
+        }
+        if !std::fs::metadata(&open_path)
+            .map_err(|e| e.to_string())?
+            .is_file()
+        {
+            return Err("Expected a regular file".into());
+        }
+        std::fs::File::open(&open_path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    let mut file = tokio::fs::File::from_std(file);
     let metadata = file.metadata().await.map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err("Expected a regular file".into());
@@ -588,6 +605,7 @@ pub fn fetch_send<'js>(
             path,
             "fetch",
         )?;
+        let permissions = tuki_core::permissions::current(ctx)?;
         return ops::spawn(ctx, async move {
             if abort.aborted.load(Ordering::Acquire) {
                 return Err("Fetch aborted".to_owned());
@@ -595,7 +613,7 @@ pub fn fetch_send<'js>(
             tokio::select! {
                 biased;
                 _ = abort.notify.notified() => Err("Fetch aborted".to_owned()),
-                result = file_response(url, method, headers) => result,
+                result = file_response(url, method, headers, permissions) => result,
             }
         });
     }

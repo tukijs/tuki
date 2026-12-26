@@ -1009,6 +1009,13 @@ fn tcp_bind_path<'js>(
     readable_all: bool,
     writable_all: bool,
 ) -> Result<Promise<'js>> {
+    #[cfg(unix)]
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Write,
+        &path,
+        "net.listen",
+    )?;
     ops::spawn(ctx, async move {
         let result = stream::bind_path(&path, backlog, readable_all, writable_all).map(Bound);
         Ok::<_, String>(Io(result))
@@ -1021,6 +1028,13 @@ fn tcp_connect_path_start<'js>(
     path: String,
     referenced: bool,
 ) -> Result<Value<'js>> {
+    #[cfg(unix)]
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "net.connect",
+    )?;
     let (cancel, mut closed) = watch::channel(false);
     let (promise, task) = ops::spawn_tracked(
         ctx,

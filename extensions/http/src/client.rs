@@ -72,6 +72,7 @@ pub fn h2_connect<'js>(
     timeout: u32,
 ) -> Result<Promise<'js>> {
     let port = u16::try_from(port).map_err(|_| Error::range_error("Invalid port"))?;
+    tuki_core::permissions::check_net(ctx, &host, port, "http2.connect")?;
     let tls = tls
         .map(|handle| -> Result<_> {
             let config = handle.borrow()?.clone();

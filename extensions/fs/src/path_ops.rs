@@ -27,6 +27,7 @@ pub(crate) struct FsError {
     syscall: &'static str,
     path: Option<String>,
     dest: Option<String>,
+    denied: bool,
 }
 
 impl FsError {
@@ -36,6 +37,7 @@ impl FsError {
             syscall,
             path: Some(path.to_string_lossy().into_owned()),
             dest: None,
+            denied: false,
         }
     }
 
@@ -51,10 +53,24 @@ impl FsError {
             syscall,
             path: None,
             dest: None,
+            denied: false,
         }
     }
 
+    pub(crate) fn denied(message: String, path: &Path) -> Self {
+        let mut error = Self::new(
+            io::Error::new(io::ErrorKind::PermissionDenied, message),
+            "fs",
+            path,
+        );
+        error.denied = true;
+        error
+    }
+
     pub(crate) fn throw(self, ctx: Ctx<'_>) -> Error {
+        if self.denied {
+            return Error::message(self.error.to_string()).with_code("ERR_ACCESS_DENIED");
+        }
         tuki_node::uv::throw_context(
             ctx,
             &self.error,
@@ -374,7 +390,7 @@ fn create_directory(path: &Path, mode: u32) -> io::Result<()> {
 
 /// Creates `path` and its missing parents. Returns the first directory created, which
 /// Node's recursive `mkdir` reports. Errors name the requested path, as in Node.
-fn mkdir_recursive(path: &Path, mode: u32) -> FsResult<Output> {
+fn mkdir_recursive(access: &crate::access::Access, path: &Path, mode: u32) -> FsResult<Output> {
     let mut missing = Vec::new();
     let mut current = path;
 
@@ -407,6 +423,7 @@ fn mkdir_recursive(path: &Path, mode: u32) -> FsResult<Output> {
         .map(|first| first.to_string_lossy().into_owned());
 
     for directory in missing.into_iter().rev() {
+        access.check_current(tuki_core::permissions::PermissionKind::Write, directory)?;
         match create_directory(directory, mode) {
             Ok(()) => {}
             // Another process may create a directory at the same time.
@@ -854,7 +871,9 @@ fn symlink(target: &Path, path: &Path, kind: u32) -> io::Result<()> {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // Native path operations share one dispatch function.
 fn execute(
+    access: &crate::access::Access,
     vfs: Option<&Vfs>,
     operation: u32,
     path_text: &str,
@@ -887,7 +906,7 @@ fn execute(
             .syscall("lstat", path)
             .map(|metadata| Output::Stats(stats(&metadata))),
         READDIR => read_dir(path),
-        MKDIR if flags & 1 != 0 => mkdir_recursive(path, mode),
+        MKDIR if flags & 1 != 0 => mkdir_recursive(access, path, mode),
         MKDIR => done(create_directory(path, mode), "mkdir"),
         REALPATH => realpath(path, flags & 1 != 0),
         READLINK => fs::read_link(path)
@@ -918,9 +937,11 @@ fn check_path_permissions(
     path: &str,
     dest: &str,
     mode: u32,
+    flags: u32,
+    access: &mut crate::access::Access,
 ) -> Result<()> {
-    use tuki_core::permissions::{PermissionKind::*, check_resource};
-    let check = |kind, path| check_resource(ctx, kind, path, "fs");
+    use tuki_core::permissions::PermissionKind::*;
+    let mut check = |kind, path| access.check(ctx, kind, path, "fs");
     match operation {
         STAT | LSTAT | READDIR | REALPATH | READLINK => check(Read, path),
         ACCESS => {
@@ -930,8 +951,13 @@ fn check_path_permissions(
             }
             Ok(())
         }
-        COPYFILE | LINK => {
+        COPYFILE => {
             check(Read, path)?;
+            check(Write, dest)
+        }
+        LINK => {
+            check(Read, path)?;
+            check(Write, path)?;
             check(Write, dest)
         }
         RENAME => {
@@ -949,6 +975,21 @@ fn check_path_permissions(
                 .unwrap_or(".");
             check(Write, parent)
         }
+        MKDIR if flags & 1 != 0 => {
+            check(Write, path)?;
+            let mut parent = Path::new(path).parent();
+            while let Some(directory) = parent.filter(|p| !p.as_os_str().is_empty()) {
+                if directory.exists() {
+                    break;
+                }
+                let text = directory
+                    .to_str()
+                    .ok_or_else(|| Error::type_error("Invalid directory"))?;
+                check(Write, text)?;
+                parent = directory.parent();
+            }
+            Ok(())
+        }
         MKDIR | UNLINK | RMDIR | RM | TRUNCATE | CHMOD | CHOWN => check(Write, path),
         _ => Ok(()),
     }
@@ -964,10 +1005,28 @@ pub fn path_sync<'js>(
     mode: u32,
     length: f64,
 ) -> Result<Value<'js>> {
-    check_path_permissions(ctx, operation, &path, &dest, mode)?;
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = if operation == SYMLINK {
+        path
+    } else {
+        access.path(path)?
+    };
+    let dest = access.path(dest)?;
+    check_path_permissions(ctx, operation, &path, &dest, mode, flags, &mut access)?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
-    match execute(vfs.as_deref(), operation, &path, &dest, flags, mode, length) {
+    match access.run(|| {
+        execute(
+            &access,
+            vfs.as_deref(),
+            operation,
+            &path,
+            &dest,
+            flags,
+            mode,
+            length,
+        )
+    }) {
         Ok(output) => output.into_js(ctx),
         Err(error) => Err(error.throw(ctx)),
     }
@@ -983,20 +1042,30 @@ pub fn path_async<'js>(
     mode: u32,
     length: f64,
 ) -> Result<Promise<'js>> {
-    check_path_permissions(ctx, operation, &path, &dest, mode)?;
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = if operation == SYMLINK {
+        path
+    } else {
+        access.path(path)?
+    };
+    let dest = access.path(dest)?;
+    check_path_permissions(ctx, operation, &path, &dest, mode, flags, &mut access)?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {
         tokio::task::spawn_blocking(move || {
-            Outcome(execute(
-                vfs.as_deref(),
-                operation,
-                &path,
-                &dest,
-                flags,
-                mode,
-                length,
-            ))
+            Outcome(access.run(|| {
+                execute(
+                    &access,
+                    vfs.as_deref(),
+                    operation,
+                    &path,
+                    &dest,
+                    flags,
+                    mode,
+                    length,
+                )
+            }))
         })
         .await
         .map_err(|error| error.to_string())
@@ -1027,7 +1096,7 @@ fn times_result(
         .map(|()| Output::Undefined)
 }
 
-#[op(permissions(write(path)))]
+#[op]
 pub fn path_times_sync<'js>(
     ctx: Ctx<'js>,
     path: String,
@@ -1035,12 +1104,20 @@ pub fn path_times_sync<'js>(
     mtime: f64,
     follow: bool,
 ) -> Result<Value<'js>> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Write,
+        &path,
+        "utime",
+    )?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
-    Outcome(times_result(vfs.as_deref(), &path, atime, mtime, follow)).into_js(ctx)
+    Outcome(access.run(|| times_result(vfs.as_deref(), &path, atime, mtime, follow))).into_js(ctx)
 }
 
-#[op(permissions(write(path)))]
+#[op]
 pub fn path_times_async<'js>(
     ctx: Ctx<'js>,
     path: String,
@@ -1048,11 +1125,19 @@ pub fn path_times_async<'js>(
     mtime: f64,
     follow: bool,
 ) -> Result<Promise<'js>> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Write,
+        &path,
+        "utime",
+    )?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {
         tokio::task::spawn_blocking(move || {
-            Outcome(times_result(vfs.as_deref(), &path, atime, mtime, follow))
+            Outcome(access.run(|| times_result(vfs.as_deref(), &path, atime, mtime, follow)))
         })
         .await
         .map_err(|error| error.to_string())

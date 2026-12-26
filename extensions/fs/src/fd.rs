@@ -28,7 +28,7 @@ struct EmbeddedFile {
 }
 
 enum Handle {
-    Host(File),
+    Host(File, bool, bool),
     Embedded(EmbeddedFile),
 }
 
@@ -67,7 +67,7 @@ fn duplicate_for_child(ctx: Ctx<'_>, fd: u32) -> Result<File> {
         .lock()
         .map_err(|_| err(io::Error::other("file lock poisoned"), "spawn").throw(ctx))?;
     match &*handle {
-        Handle::Host(file) => file.try_clone().map_err(|e| err(e, "spawn").throw(ctx)),
+        Handle::Host(file, _, _) => file.try_clone().map_err(|e| err(e, "spawn").throw(ctx)),
         // Child processes cannot read the embedded filesystem.
         Handle::Embedded(_) => Err(err(bad_fd(), "spawn").throw(ctx)),
     }
@@ -131,7 +131,7 @@ fn standard(fd: u32) -> io::Result<File> {
 fn entry(table: &Descriptors, fd: u32, operation: &'static str) -> FsResult<Entry> {
     if fd <= 2 {
         return standard(fd)
-            .map(|f| Arc::new(Mutex::new(Handle::Host(f))))
+            .map(|f| Arc::new(Mutex::new(Handle::Host(f, false, false))))
             .map_err(|e| err(e, operation));
     }
     table
@@ -156,7 +156,8 @@ fn remove(table: &Descriptors, fd: u32) -> FsResult<Entry> {
 /// Open a host file, or an embedded file for reading.
 fn open_handle(vfs: Option<Arc<Vfs>>, path: &Path, flags: i32, mode: u32) -> FsResult<Handle> {
     let Some(vfs) = vfs.filter(|vfs| vfs.contains(path)) else {
-        return open(path, flags, mode).map(Handle::Host);
+        return open(path, flags, mode)
+            .map(|file| Handle::Host(file, crate::ops::reads(flags), embedded::writes(flags)));
     };
     let canonical = vfs.canonicalize(path).syscall("open", path)?;
 
@@ -173,10 +174,13 @@ fn open_handle(vfs: Option<Arc<Vfs>>, path: &Path, flags: i32, mode: u32) -> FsR
 
 #[op]
 pub fn fd_open(ctx: Ctx<'_>, path: String, flags: i32, mode: u32) -> Result<u32> {
-    crate::ops::check_open_permissions(ctx, &path, flags, "fd_open")?;
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    crate::ops::check_open_permissions(ctx, &path, flags, "fd_open", &mut access)?;
     let table = table(ctx)?;
     let vfs = tuki_core::vfs::current(ctx)?;
-    open_handle(vfs, Path::new(&path), flags, mode)
+    access
+        .run(|| open_handle(vfs, Path::new(&path), flags, mode))
         .and_then(|handle| insert(&table, handle))
         .map_err(|e| e.throw(ctx))
 }
@@ -187,13 +191,16 @@ pub fn fd_open_async<'js>(
     flags: i32,
     mode: u32,
 ) -> Result<Promise<'js>> {
-    crate::ops::check_open_permissions(ctx, &path, flags, "fd_open_async")?;
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    crate::ops::check_open_permissions(ctx, &path, flags, "fd_open_async", &mut access)?;
     let table = table(ctx)?;
     let vfs = tuki_core::vfs::current(ctx)?;
     ops::spawn(ctx, async move {
         tokio::task::spawn_blocking(move || {
             Outcome(
-                open_handle(vfs, Path::new(&path), flags, mode)
+                access
+                    .run(|| open_handle(vfs, Path::new(&path), flags, mode))
                     .and_then(|handle| insert(&table, handle)),
             )
         })
@@ -286,7 +293,7 @@ fn execute(
         .lock()
         .map_err(|_| io::Error::other("file lock poisoned"))?;
     match &mut *handle {
-        Handle::Host(file) => execute_host(file, operation, pos, a, b, bytes),
+        Handle::Host(file, _, _) => execute_host(file, operation, pos, a, b, bytes),
         Handle::Embedded(file) => execute_embedded(file, operation, pos, a),
     }
 }
@@ -422,6 +429,39 @@ fn execute_host(
         _ => Err(io::ErrorKind::InvalidInput.into()),
     }
 }
+fn check_descriptor(ctx: Ctx<'_>, entry: &Entry, operation: &str) -> Result<()> {
+    use tuki_core::permissions::{PermissionKind, check_category, current};
+    if !current(ctx)?.is_enabled() {
+        return Ok(());
+    }
+    let kind = match operation {
+        "fstat" => PermissionKind::Read,
+        "fchmod" | "fchown" | "futimes" => PermissionKind::Write,
+        // Read/write and truncate are bounded by the descriptor's open mode.
+        _ => return Ok(()),
+    };
+    let authorized = {
+        let handle = entry
+            .lock()
+            .map_err(|_| Error::message("file lock poisoned"))?;
+        match &*handle {
+            Handle::Host(_, read, write) => {
+                if kind == PermissionKind::Read {
+                    *read
+                } else {
+                    *write
+                }
+            }
+            Handle::Embedded(_) => kind == PermissionKind::Read,
+        }
+    };
+    if authorized {
+        Ok(())
+    } else {
+        check_category(ctx, kind, operation)
+    }
+}
+
 #[op]
 pub fn fd_sync<'js>(
     ctx: Ctx<'js>,
@@ -435,6 +475,7 @@ pub fn fd_sync<'js>(
     let syscall =
         name(&operation).ok_or_else(|| Error::type_error("Invalid descriptor operation"))?;
     let entry = entry(&table(ctx)?, fd, syscall).map_err(|e| e.throw(ctx))?;
+    check_descriptor(ctx, &entry, &operation)?;
     Outcome(execute(entry, &operation, pos, a, b, bytes).map_err(|e| err(e, syscall))).into_js(ctx)
 }
 #[op]
@@ -450,6 +491,9 @@ pub fn fd_async<'js>(
     let syscall =
         name(&operation).ok_or_else(|| Error::type_error("Invalid descriptor operation"))?;
     let entry = entry(&table(ctx)?, fd, syscall);
+    if let Ok(entry) = &entry {
+        check_descriptor(ctx, entry, &operation)?;
+    }
     ops::spawn(ctx, async move {
         // Unlike ordinary files, an input terminal/pipe may block indefinitely.
         // The process.stdin stream provides the cancellable asynchronous path.

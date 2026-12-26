@@ -6,6 +6,7 @@ import {
     parseFileMode,
     toUnixTimestamp,
     rethrowFsError,
+    fsPromise,
     validateCallback,
     writeData,
 } from 'tuki:fs/helpers';
@@ -56,8 +57,9 @@ function sync(fd, op, pos = -1, a = 0, b = 0, bytes = empty) {
     }
 }
 function asyncOp(fd, op, pos = -1, a = 0, b = 0, bytes = empty) {
+    fd = descriptor(fd);
     return PromisePrototypeThen(
-        fdAsync(descriptor(fd), op, pos, a, b, bytes),
+        fsPromise(() => fdAsync(fd, op, pos, a, b, bytes)),
         undefined,
         rethrowFsError,
     );
@@ -86,12 +88,11 @@ export function openSync(path, flags = 'r', mode = 0o666) {
     }
 }
 export function openAsync(path, flags: string | number = 'r', mode = 0o666) {
+    const validated = getValidatedPath(path);
+    const numericFlags = stringToFlags(flags);
+    const numericMode = parseFileMode(mode, 'mode', 0o666);
     return PromisePrototypeThen(
-        fdOpenAsync(
-            getValidatedPath(path),
-            stringToFlags(flags),
-            parseFileMode(mode, 'mode', 0o666),
-        ),
+        fsPromise(() => fdOpenAsync(validated, numericFlags, numericMode)),
         undefined,
         rethrowFsError,
     );

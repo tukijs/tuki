@@ -10,6 +10,10 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
+/// Serializes path authorization and path mutation by restricted Tuki runtimes.
+/// This is not protection against other host code or external processes.
+pub static PATH_GATE: Mutex<()> = Mutex::new(());
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PermissionKind {
     Read,
@@ -123,6 +127,22 @@ impl PermissionDescriptor {
 
     pub fn kind(&self) -> PermissionKind {
         self.kind
+    }
+
+    pub fn resource(&self) -> Option<String> {
+        match self.resource.as_ref()? {
+            Resource::Path { lexical, .. } => Some(lexical.to_string_lossy().into_owned()),
+            Resource::Name(name) => Some(name.clone()),
+            Resource::Net { host, port: None } => Some(host.clone()),
+            Resource::Net {
+                host,
+                port: Some(port),
+            } if host.contains(':') => Some(format!("[{host}]:{port}")),
+            Resource::Net {
+                host,
+                port: Some(port),
+            } => Some(format!("{host}:{port}")),
+        }
     }
 
     /// True when this rule covers the requested resource. File rules allow
@@ -312,7 +332,9 @@ pub struct PermissionRequest {
 }
 
 /// The host owns the prompt UI. Called without the policy lock held. A prompter
-/// may be shared by multiple runtimes and needs to serialize its own UI.
+/// may be shared by independent policies and needs to serialize its own UI.
+/// Prompts for one policy are serialized. A prompter must not recursively
+/// request a new permission on that policy; queries are safe.
 pub trait PermissionPrompter: Send + Sync {
     fn prompt(&self, request: &PermissionRequest) -> PermissionDecision;
 }
@@ -331,11 +353,13 @@ impl std::error::Error for PermissionDenied {}
 struct Policy {
     allow: Vec<PermissionDescriptor>,
     deny: Vec<PermissionDescriptor>,
+    revision: u64,
 }
 
 struct Inner {
     policy: Mutex<Policy>,
     prompter: Option<Arc<dyn PermissionPrompter>>,
+    prompt_gate: Mutex<()>,
     parent: Option<PermissionsContainer>,
     enabled: bool,
 }
@@ -353,6 +377,7 @@ impl Default for PermissionsContainer {
             inner: Arc::new(Inner {
                 policy: Mutex::new(Policy::default()),
                 prompter: None,
+                prompt_gate: Mutex::new(()),
                 parent: None,
                 enabled: false,
             }),
@@ -426,6 +451,7 @@ impl PermissionsContainer {
             inner: Arc::new(Inner {
                 policy: Mutex::new(policy),
                 prompter: None,
+                prompt_gate: Mutex::new(()),
                 parent: Some(self.clone()),
                 enabled: true,
             }),
@@ -457,6 +483,18 @@ impl PermissionsContainer {
         let Some(prompter) = &self.inner.prompter else {
             return status;
         };
+        // A waiting worker must recheck after the previous prompt settles.
+        // Never hold the policy lock while invoking host code.
+        let _gate = self
+            .inner
+            .prompt_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let status = self.query(descriptor);
+        if status.state != PermissionState::Prompt {
+            return status;
+        }
+        let revision = self.lock().revision;
         let (api_name, stack) = context();
         let decision = prompter.prompt(&PermissionRequest {
             descriptor: descriptor.clone(),
@@ -467,7 +505,7 @@ impl PermissionsContainer {
         let mut policy = self.lock();
         // Another thread may have decided while the host was prompting.
         let status = self.status(&policy, descriptor);
-        if status.state != PermissionState::Prompt
+        if (status.state != PermissionState::Prompt || policy.revision != revision)
             && matches!(
                 decision,
                 PermissionDecision::Allow | PermissionDecision::AllowAll
@@ -516,6 +554,7 @@ impl PermissionsContainer {
     /// denials, so code cannot use revoke/request to erase the host's policy.
     pub fn revoke(&self, descriptor: &PermissionDescriptor) -> PermissionStatus {
         let mut policy = self.lock();
+        policy.revision = policy.revision.wrapping_add(1);
         policy.allow.retain(|rule| !rule.overlaps(descriptor));
         drop(policy);
         self.query(descriptor)
@@ -574,6 +613,7 @@ impl PermissionsBuilder {
             inner: Arc::new(Inner {
                 policy: Mutex::new(self.policy),
                 prompter: None,
+                prompt_gate: Mutex::new(()),
                 parent: Some(parent.clone()),
                 enabled: true,
             }),
@@ -585,6 +625,7 @@ impl PermissionsBuilder {
             inner: Arc::new(Inner {
                 policy: Mutex::new(self.policy),
                 prompter: self.prompter,
+                prompt_gate: Mutex::new(()),
                 parent: None,
                 enabled: true,
             }),
@@ -649,6 +690,62 @@ mod tests {
             PermissionsContainer::builder().build().query(&env).state,
             PermissionState::Denied
         );
+    }
+
+    #[test]
+    fn simultaneous_worker_requests_prompt_once() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let policy = PermissionsContainer::builder()
+            .prompter(Prompter(calls.clone()))
+            .build();
+        let start = Arc::new(std::sync::Barrier::new(8));
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let child = policy.inherit();
+                let start = start.clone();
+                scope.spawn(move || {
+                    start.wait();
+                    assert!(
+                        child
+                            .request(&desc(PermissionKind::Env, "KEY"), || (None, vec![]))
+                            .granted()
+                    );
+                });
+            }
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn revoking_during_prompt_discards_stale_grant() {
+        struct BlockingPrompt {
+            entered: Arc<std::sync::Barrier>,
+            finish: Arc<std::sync::Barrier>,
+        }
+        impl PermissionPrompter for BlockingPrompt {
+            fn prompt(&self, _: &PermissionRequest) -> PermissionDecision {
+                self.entered.wait();
+                self.finish.wait();
+                PermissionDecision::Allow
+            }
+        }
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let finish = Arc::new(std::sync::Barrier::new(2));
+        let policy = PermissionsContainer::builder()
+            .prompter(BlockingPrompt {
+                entered: entered.clone(),
+                finish: finish.clone(),
+            })
+            .build();
+        let env = desc(PermissionKind::Env, "KEY");
+        std::thread::scope(|scope| {
+            let request = scope.spawn(|| policy.request(&env, || (None, vec![])));
+            entered.wait();
+            policy.revoke(&env);
+            finish.wait();
+            assert!(!request.join().unwrap().granted());
+        });
+        assert_eq!(policy.query(&env).state, PermissionState::Prompt);
     }
 
     #[test]

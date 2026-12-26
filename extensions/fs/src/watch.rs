@@ -157,75 +157,85 @@ fn watch_error(error: notify::Error, path: &str) -> FsError {
 }
 
 /// Start watching `path` and return the subscription id.
-#[op(permissions(read(path)))]
+#[op]
 pub fn fs_watch_start(
     ctx: Ctx<'_>,
     path: String,
     recursive: bool,
     persistent: bool,
 ) -> Result<u32> {
-    let resolved = fs::metadata(&path)
-        .and_then(|metadata| Ok((fs::canonicalize(&path)?, metadata.is_dir())))
-        .map_err(|error| FsError::new(error, "watch", Path::new(&path)).throw(ctx));
-    let (root, directory) = resolved?;
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "watch",
+    )?;
+    let started = access
+        .run(|| {
+            let (root, directory) = fs::metadata(&path)
+                .and_then(|metadata| Ok((fs::canonicalize(&path)?, metadata.is_dir())))
+                .map_err(|error| FsError::new(error, "watch", Path::new(&path)))?;
+            Ok(state::with_state(ctx, |state| {
+                let mut watchers = state.get_mut::<Watchers>()?;
+                let watchers = &mut *watchers;
 
-    let started = state::with_state(ctx, |state| {
-        let mut watchers = state.get_mut::<Watchers>()?;
-        let watchers = &mut *watchers;
+                if watchers.watcher.is_none() {
+                    let subscriptions = watchers.subscriptions.clone();
+                    let handler = move |event| dispatch(&subscriptions, event);
 
-        if watchers.watcher.is_none() {
-            let subscriptions = watchers.subscriptions.clone();
-            let handler = move |event| dispatch(&subscriptions, event);
+                    match notify::recommended_watcher(handler) {
+                        Ok(watcher) => watchers.watcher = Some(watcher),
+                        Err(error) => return Ok(Err(watch_error(error, &path))),
+                    }
+                }
 
-            match notify::recommended_watcher(handler) {
-                Ok(watcher) => watchers.watcher = Some(watcher),
-                Err(error) => return Ok(Err(watch_error(error, &path))),
-            }
-        }
+                let mode = if recursive {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
 
-        let mode = if recursive {
-            RecursiveMode::Recursive
-        } else {
-            RecursiveMode::NonRecursive
-        };
+                // A path already watched recursively covers a later non-recursive watch.
+                let covered = lock(&watchers.subscriptions)
+                    .values()
+                    .any(|subscription| subscription.root == root && subscription.recursive);
 
-        // A path already watched recursively covers a later non-recursive watch.
-        let covered = lock(&watchers.subscriptions)
-            .values()
-            .any(|subscription| subscription.root == root && subscription.recursive);
+                if !covered
+                    && let Some(watcher) = watchers.watcher.as_mut()
+                    && let Err(error) = watcher.watch(&root, mode)
+                {
+                    return Ok(Err(watch_error(error, &path)));
+                }
 
-        if !covered
-            && let Some(watcher) = watchers.watcher.as_mut()
-            && let Err(error) = watcher.watch(&root, mode)
-        {
-            return Ok(Err(watch_error(error, &path)));
-        }
+                let id = watchers.next_id;
+                watchers.next_id += 1;
 
-        let id = watchers.next_id;
-        watchers.next_id += 1;
+                let (sender, receiver) = mpsc::unbounded_channel();
 
-        let (sender, receiver) = mpsc::unbounded_channel();
+                lock(&watchers.subscriptions).insert(
+                    id,
+                    Subscription {
+                        root: root.clone(),
+                        recursive,
+                        directory,
+                        sender,
+                    },
+                );
+                watchers.handles.insert(
+                    id,
+                    Handle {
+                        receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
+                        referenced: persistent,
+                        pending: None,
+                    },
+                );
 
-        lock(&watchers.subscriptions).insert(
-            id,
-            Subscription {
-                root: root.clone(),
-                recursive,
-                directory,
-                sender,
-            },
-        );
-        watchers.handles.insert(
-            id,
-            Handle {
-                receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
-                referenced: persistent,
-                pending: None,
-            },
-        );
-
-        Ok(Ok(id))
-    })?;
+                Ok(Ok(id))
+            }))
+        })
+        .map_err(|error| error.throw(ctx))??;
 
     started.map_err(|error| error.throw(ctx))
 }

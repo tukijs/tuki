@@ -14,10 +14,13 @@ async fn runtime_module_uses_the_hosts_container() {
         r#"
         import Tuki, { permissions } from 'tuki:runtime';
         if (Tuki.permissions !== permissions) throw Error('Different permission objects');
-        if ((await permissions.query({ name: 'read' })).state !== 'granted') throw Error('Missing grant');
+        const status = await permissions.query({ name: 'read' });
+        if (status.state !== 'granted') throw Error('Missing grant');
         if (permissions.querySync({ name: 'worker' }).state !== 'denied') throw Error('Missing denial');
         if (permissions.requestSync({ name: 'worker' }).state !== 'denied') throw Error('Unexpected grant');
         if (permissions.revokeSync({ name: 'read' }).state !== 'denied') throw Error('Revoke failed');
+        if (status.state !== 'denied') throw Error('Status is stale');
+        if ((await permissions.request({ name: 'read' })).state !== 'denied') throw Error('Unexpected async grant');
         "#,
         Some("permission-module.js"),
     ).await.unwrap();
@@ -41,7 +44,8 @@ async fn module_loading_does_not_require_read_permission() {
             r#"
         import value from './dep.cjs';
         import { createRequire } from 'node:module';
-        import { readFileSync } from 'node:fs';
+        import { readFileSync, readFile, open } from 'node:fs';
+        import { readFile as readFilePromise } from 'node:fs/promises';
         import Tuki from 'tuki:runtime';
         import process from 'node:process';
 
@@ -57,6 +61,26 @@ async fn module_loading_does_not_require_read_permission() {
             globalThis.readDenied = true;
         }
         assert(globalThis.readDenied);
+        const path = new URL('./secret.txt', import.meta.url);
+        await new Promise((resolve, reject) => {
+            readFile(path, error => {
+                try {
+                    equal(error.code, 'ERR_ACCESS_DENIED');
+                    equal(error.permission, 'FileSystemRead');
+                    resolve();
+                } catch (error) { reject(error); }
+            });
+        });
+        await new Promise((resolve, reject) => {
+            open(path, 'r', error => {
+                if (error?.code === 'ERR_ACCESS_DENIED') resolve();
+                else reject(Error('Expected callback denial'));
+            });
+        });
+        await readFilePromise(path).then(
+            () => { throw Error('Unexpected read permission'); },
+            error => equal(error.code, 'ERR_ACCESS_DENIED'),
+        );
         "#,
         )
         .await
@@ -77,7 +101,7 @@ async fn restricted_environment_cannot_expose_hidden_target_through_proxy_traps(
         .state(tuki_runtime::ProcessConfig {
             env: vec![
                 ("PUBLIC".into(), "ok".into()),
-                ("SECRET".into(), "hidden".into()),
+                ("SECRET".into(), "TUKI_RESTRICTED_ENV_SENTINEL".into()),
             ],
             ..Default::default()
         })
@@ -88,6 +112,9 @@ async fn restricted_environment_cannot_expose_hidden_target_through_proxy_traps(
         .execute_main(
             r#"
         import process from 'node:process';
+        import { inspect } from 'node:util';
+        if (inspect(process.env, { showProxy: true, showHidden: true }).includes('TUKI_RESTRICTED_ENV_SENTINEL'))
+            throw Error('Environment leaked through proxy inspection');
         if (process.env.PUBLIC !== 'ok') throw Error('Public env denied');
         if (Object.keys(process.env).includes('SECRET')) throw Error('Hidden env key exposed');
         Object.prototype.getPrototypeOf = target => target;
@@ -99,6 +126,79 @@ async fn restricted_environment_cannot_expose_hidden_target_through_proxy_traps(
         }
         "#,
             Some("env-permissions.js"),
+        )
+        .await
+        .unwrap();
+}
+
+#[cfg(feature = "standard")]
+#[tokio::test]
+async fn restricted_descriptor_cannot_mutate_metadata_or_create_ungranted_parents() {
+    let fixture = support::Fixture::new();
+    fixture.write("data.txt", "safe");
+    let policy = PermissionsContainer::builder()
+        .allow(
+            PermissionDescriptor::new(
+                PermissionKind::Read,
+                fixture.path("data.txt").to_str().unwrap(),
+            )
+            .unwrap(),
+        )
+        .allow(
+            PermissionDescriptor::new(
+                PermissionKind::Write,
+                fixture.path("missing/nested").to_str().unwrap(),
+            )
+            .unwrap(),
+        )
+        .build();
+    let mut runtime = builder().permissions(policy).build().unwrap();
+    fixture.run_entry(&mut runtime, "entry.mjs", r#"
+        import { openSync, closeSync, fchmodSync, mkdirSync, readFileSync } from 'node:fs';
+        const data = new URL('./data.txt', import.meta.url);
+        const fd = openSync(data, 'r');
+        try {
+            let denied = false;
+            try { fchmodSync(fd, 0o777); } catch (error) { denied = error.code === 'ERR_ACCESS_DENIED'; }
+            assert(denied, 'Metadata write on read-only descriptor');
+        } finally { closeSync(fd); }
+        equal(readFileSync(data, 'utf8'), 'safe');
+        let denied = false;
+        try { mkdirSync(new URL('./missing/nested', import.meta.url), { recursive: true }); }
+        catch (error) { denied = error.code === 'ERR_ACCESS_DENIED'; }
+        assert(denied, 'Recursive mkdir escaped its write scope');
+    "#).await.unwrap();
+    assert!(!fixture.path("missing").exists());
+}
+
+#[cfg(feature = "standard")]
+#[tokio::test]
+async fn http2_connection_requires_network_permission() {
+    let fixture = support::Fixture::new();
+    let mut runtime = builder()
+        .permissions(PermissionsContainer::builder().deny_all().build())
+        .build()
+        .unwrap();
+    fixture
+        .run_entry(
+            &mut runtime,
+            "entry.mjs",
+            r#"
+        import { connect } from 'node:http2';
+        await new Promise((resolve, reject) => {
+            try {
+                const session = connect('http://127.0.0.1:1');
+                session.on('error', error => {
+                    if (error.code === 'ERR_ACCESS_DENIED') resolve();
+                    else reject(error);
+                });
+                session.on('connect', () => reject(Error('Unexpected connection')));
+            } catch (error) {
+                if (error.code === 'ERR_ACCESS_DENIED') resolve();
+                else reject(error);
+            }
+        });
+    "#,
         )
         .await
         .unwrap();

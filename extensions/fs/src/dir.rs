@@ -118,25 +118,44 @@ fn close(stream: &Mutex<Option<Stream>>) {
 }
 
 /// Node's synchronous `opendirSync()` reports failures without the path.
-#[op(permissions(read(path)))]
+#[op]
 pub fn dir_open_sync<'js>(ctx: Ctx<'js>, path: String) -> Result<Value<'js>> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "opendir",
+    )?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
-    match open(vfs.as_deref(), Path::new(&path)) {
+    match access.run(|| {
+        open(vfs.as_deref(), Path::new(&path))
+            .map_err(|error| FsError::without_path(error, "opendir"))
+    }) {
         Ok(opened) => opened.into_js(ctx),
-        Err(error) => Err(FsError::without_path(error, "opendir").throw(ctx)),
+        Err(error) => Err(error.throw(ctx)),
     }
 }
 
-#[op(permissions(read(path)))]
+#[op]
 pub fn dir_open_async<'js>(ctx: Ctx<'js>, path: String) -> Result<Promise<'js>> {
+    let mut access = crate::access::Access::new(ctx)?;
+    let path = access.path(path)?;
+    access.check(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &path,
+        "opendir",
+    )?;
     let vfs = tuki_core::vfs::current(ctx)?;
 
     ops::spawn(ctx, async move {
         tokio::task::spawn_blocking(move || {
             let path = Path::new(&path);
 
-            Outcome(open(vfs.as_deref(), path).syscall("opendir", path))
+            Outcome(access.run(|| open(vfs.as_deref(), path).syscall("opendir", path)))
         })
         .await
         .map_err(|error| error.to_string())

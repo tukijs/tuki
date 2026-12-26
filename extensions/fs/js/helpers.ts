@@ -85,6 +85,16 @@ export function rethrowFsError(value: unknown): never {
     throw fsError(value);
 }
 
+/** Native permission checks run before work is scheduled. Preserve callback delivery
+ * and promises for denied asynchronous calls without changing argument validation. */
+export function fsPromise<T>(operation: () => Promise<T>): Promise<T> {
+    try {
+        return operation();
+    } catch (error) {
+        return primordials.PromiseReject(error);
+    }
+}
+
 export { toPathIfFileURL } from 'tuki:node-url/helpers';
 
 /** Accepts a string, Buffer, Uint8Array or file URL and returns the path as a string. */

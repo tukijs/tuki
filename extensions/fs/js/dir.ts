@@ -8,7 +8,13 @@ import { primordials } from 'tuki:core/primordials';
 import { queueNextTick } from 'tuki:node/ops';
 import { codedError, validateFunction, validateUint32 } from 'tuki:node/errors';
 import { nativePath } from 'tuki:node/path-impl';
-import { encodeName, getOptions, getValidatedPath, rethrowFsError } from 'tuki:fs/helpers';
+import {
+    encodeName,
+    getOptions,
+    getValidatedPath,
+    rethrowFsError,
+    fsPromise,
+} from 'tuki:fs/helpers';
 import { Dirent } from 'tuki:fs/path_api';
 
 const {
@@ -66,7 +72,11 @@ function openSync(path: string): NativeDir {
 }
 
 function openAsync(path: string): Promise<NativeDir> {
-    return PromisePrototypeThen(dirOpenAsync(path), undefined, rethrowFsError);
+    return PromisePrototypeThen(
+        fsPromise(() => dirOpenAsync(path)),
+        undefined,
+        rethrowFsError,
+    );
 }
 
 export class Dir {

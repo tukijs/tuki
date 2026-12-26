@@ -132,12 +132,32 @@ console.log(status.state);
 ```
 
 Queries never prompt. Requests can prompt through the host, and revocation removes
-grants without removing explicit denials. The current API returns status snapshots.
-CommonJS and ES module loading remain independent of filesystem read permission.
+grants without removing explicit denials. Status objects expose live `state` and `partial` getters. They do not yet emit change events.
+Asynchronous requests run the host prompter off the JavaScript thread. Concurrent requests
+for the same permission share the result of an already completed prompt.
+CommonJS and ES module loading remain independent of filesystem read permission,
+including JSON and other supported module formats. Do not treat read denial as a way to
+hide importable data.
+
+Grants authorize acquisition of a resource. Existing file descriptors, directory streams,
+watches, socket connections and native handles are not closed by revocation. A file
+descriptor cannot acquire metadata read or write rights that were not granted when it was
+opened unless the corresponding category-wide permission is granted. SQLite operations
+require category-wide read and write access, including after opening the database. WASI
+preopens also require category-wide read and write access.
+
+Network rules authorize the hostname and port passed to native operations. They do not
+act as an IP firewall or protect against DNS rebinding. A scoped subprocess or FFI grant
+must name an absolute path. Native code may use the full privileges of the host process.
+Filesystem checks resolve symlinks and recheck queued operations immediately before
+access. They do not defend against concurrent filesystem changes by code outside the
+runtime's permission-aware operations.
 Use `--no-config` when running code whose configuration you do not trust.
 
-Permission policies are not supported with `--watch` or `tuki compile` yet. Native
-addons and subprocesses can execute outside the JavaScript permission model.
+Permission policies are not supported with `--watch` or `tuki compile` yet. These
+commands reject configured policies instead of running without them. The `import` and
+`inspector` categories are reserved because remote imports and inspector connections
+are not supported. Use OS-level isolation when running untrusted code.
 
 ## Compile settings
 

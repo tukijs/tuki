@@ -1,5 +1,11 @@
 import { primordials } from 'tuki:core/primordials';
-import { queryPermission, requestPermission, revokePermission } from 'tuki:runtime/ops';
+import {
+    permissionResource,
+    queryPermission,
+    requestPermission,
+    requestPermissionAsync,
+    revokePermission,
+} from 'tuki:runtime/ops';
 
 const { ObjectFreeze, TypeError } = primordials;
 
@@ -16,7 +22,9 @@ export interface PermissionStatus {
     readonly partial: boolean;
 }
 
-function operation(fn: typeof queryPermission, descriptor: PermissionDescriptor): PermissionStatus {
+function argumentsFor(
+    descriptor: PermissionDescriptor,
+): [PermissionDescriptor['name'], string | undefined] {
     if (descriptor === null || typeof descriptor !== 'object') {
         throw new TypeError('Expected a permission descriptor');
     }
@@ -54,7 +62,25 @@ function operation(fn: typeof queryPermission, descriptor: PermissionDescriptor)
         throw new TypeError('Expected a permission resource string');
     }
 
-    return ObjectFreeze(fn(name, resource));
+    return [name, resource === undefined ? undefined : permissionResource(name, resource)];
+}
+
+function liveStatus(name: string, resource?: string): PermissionStatus {
+    // Keep the validated descriptor, not the caller's mutable object.
+    return ObjectFreeze({
+        get state() {
+            return queryPermission(name, resource).state;
+        },
+        get partial() {
+            return queryPermission(name, resource).partial;
+        },
+    });
+}
+
+function operation(fn: typeof queryPermission, descriptor: PermissionDescriptor): PermissionStatus {
+    const args = argumentsFor(descriptor);
+    fn(args[0], args[1]);
+    return liveStatus(args[0], args[1]);
 }
 
 export const permissions = ObjectFreeze({
@@ -68,7 +94,9 @@ export const permissions = ObjectFreeze({
         return operation(requestPermission, descriptor);
     },
     async request(descriptor: PermissionDescriptor): Promise<PermissionStatus> {
-        return operation(requestPermission, descriptor);
+        const args = argumentsFor(descriptor);
+        await requestPermissionAsync(args[0], args[1]);
+        return liveStatus(args[0], args[1]);
     },
     revokeSync(descriptor: PermissionDescriptor): PermissionStatus {
         return operation(revokePermission, descriptor);

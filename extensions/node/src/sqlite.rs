@@ -68,9 +68,31 @@ fn check(ctx: Ctx<'_>, db: *mut sql::sqlite3, status: i32) -> Result<()> {
 struct Connection {
     raw: Cell<*mut sql::sqlite3>,
     statements: RefCell<Vec<Weak<Statement>>>,
+    policy: tuki_core::permissions::PermissionsContainer,
+    allow_extension: bool,
 }
 impl Connection {
+    fn check_policy(&self) -> Result<()> {
+        use tuki_core::permissions::PermissionKind;
+        for kind in [PermissionKind::Read, PermissionKind::Write] {
+            if !self.policy.allows_all(kind) {
+                return Err(Error::message(format!(
+                    "Requires {} access for SQLite",
+                    kind.as_str()
+                ))
+                .with_code("ERR_ACCESS_DENIED"));
+            }
+        }
+        if self.allow_extension && !self.policy.allows_all(PermissionKind::Ffi) {
+            return Err(
+                Error::message("Requires ffi access for SQLite extension loading")
+                    .with_code("ERR_ACCESS_DENIED"),
+            );
+        }
+        Ok(())
+    }
     fn raw(&self) -> Result<*mut sql::sqlite3> {
+        self.check_policy()?;
         let raw = self.raw.get();
         if raw.is_null() {
             Err(invalid("database is not open"))
@@ -79,7 +101,10 @@ impl Connection {
         }
     }
     fn close(&self, ctx: Ctx<'_>) -> Result<()> {
-        let db = self.raw()?;
+        let db = self.raw.get();
+        if db.is_null() {
+            return Err(invalid("database is not open"));
+        }
         for statement in self
             .statements
             .borrow_mut()
@@ -153,6 +178,8 @@ impl Database {
         let connection = Rc::new(Connection {
             raw: Cell::new(raw),
             statements: RefCell::new(Vec::new()),
+            policy: tuki_core::permissions::current(ctx)?,
+            allow_extension: self.allow_extension,
         });
         unsafe {
             check(ctx, raw, sql::sqlite3_extended_result_codes(raw, 1))?;

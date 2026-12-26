@@ -74,7 +74,7 @@ pub fn process_title() -> Option<String> {
 }
 
 /// Change the host title. Returns `None` when the host title is not enabled.
-#[op]
+#[op(permissions(sys))]
 pub fn process_set_title(title: String) -> Option<String> {
     set_host_process_title(&title)
 }

@@ -36,10 +36,35 @@ pub fn request(
     Ok(current(ctx)?.request(descriptor, || origin(ctx, api)))
 }
 
+fn denied(ctx: Ctx<'_>, error: PermissionDenied) -> Error {
+    let descriptor = &error.0;
+    let permission = match descriptor.kind() {
+        PermissionKind::Read => "FileSystemRead",
+        PermissionKind::Write => "FileSystemWrite",
+        PermissionKind::Run => "ChildProcess",
+        PermissionKind::Worker => "WorkerThreads",
+        PermissionKind::Addons => "Addons",
+        PermissionKind::Ffi => "FFI",
+        PermissionKind::Net => "Network",
+        PermissionKind::Inspector => "Inspector",
+        PermissionKind::Env => "Environment",
+        PermissionKind::Sys => "System",
+        PermissionKind::Import => "Import",
+    };
+    let value = Error::message(error.to_string())
+        .with_code("ERR_ACCESS_DENIED")
+        .into_value(ctx);
+    if let Some(object) = value.as_object() {
+        let _ = object.define("permission", permission);
+        let _ = object.define("resource", descriptor.resource().unwrap_or_default());
+    }
+    Error::throw(value)
+}
+
 pub fn check(ctx: Ctx<'_>, descriptor: &PermissionDescriptor, api: &str) -> Result<()> {
     current(ctx)?
         .check(descriptor, || origin(ctx, api))
-        .map_err(|error| Error::message(error.to_string()).with_code("ERR_ACCESS_DENIED"))
+        .map_err(|error| denied(ctx, error))
 }
 
 pub fn check_category(ctx: Ctx<'_>, kind: PermissionKind, api: &str) -> Result<()> {
@@ -55,7 +80,7 @@ pub fn check_resource(ctx: Ctx<'_>, kind: PermissionKind, resource: &str, api: &
         .map_err(|error| Error::message(error.to_string()).with_code("ERR_ACCESS_DENIED"))?;
     permissions
         .check(&descriptor, || origin(ctx, api))
-        .map_err(|error| Error::message(error.to_string()).with_code("ERR_ACCESS_DENIED"))
+        .map_err(|error| denied(ctx, error))
 }
 
 pub fn check_net(ctx: Ctx<'_>, host: &str, port: u16, api: &str) -> Result<()> {
