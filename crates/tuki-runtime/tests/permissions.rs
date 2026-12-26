@@ -65,3 +65,41 @@ async fn module_loading_does_not_require_read_permission() {
 
 #[cfg(feature = "standard")]
 mod support;
+
+#[cfg(feature = "standard")]
+#[tokio::test]
+async fn restricted_environment_cannot_expose_hidden_target_through_proxy_traps() {
+    let policy = PermissionsContainer::builder()
+        .allow(PermissionDescriptor::new(PermissionKind::Env, "PUBLIC").unwrap())
+        .deny(PermissionDescriptor::new(PermissionKind::Env, "SECRET").unwrap())
+        .build();
+    let mut runtime = builder()
+        .state(tuki_runtime::ProcessConfig {
+            env: vec![
+                ("PUBLIC".into(), "ok".into()),
+                ("SECRET".into(), "hidden".into()),
+            ],
+            ..Default::default()
+        })
+        .permissions(policy)
+        .build()
+        .unwrap();
+    runtime
+        .execute_main(
+            r#"
+        import process from 'node:process';
+        if (process.env.PUBLIC !== 'ok') throw Error('Public env denied');
+        if (Object.keys(process.env).includes('SECRET')) throw Error('Hidden env key exposed');
+        Object.prototype.getPrototypeOf = target => target;
+        try {
+            const prototype = Object.getPrototypeOf(process.env);
+            if (Object.hasOwn(prototype, 'SECRET')) throw Error('Raw environment exposed');
+        } finally {
+            delete Object.prototype.getPrototypeOf;
+        }
+        "#,
+            Some("env-permissions.js"),
+        )
+        .await
+        .unwrap();
+}

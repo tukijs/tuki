@@ -292,6 +292,9 @@ function createEnv(entries: [string, string][]) {
         ObjectDefineProperty(handlers, 'preventExtensions', { value: () => false });
     }
 
+    // A hostile Object.prototype must not supply an inherited Proxy trap
+    // that receives the unfiltered environment target.
+    primordials.ObjectSetPrototypeOf(handlers, null);
     return new Proxy(target, handlers);
 }
 

@@ -505,7 +505,10 @@ impl PermissionsContainer {
     /// subsequent request cannot prompt to restore it.
     pub fn drop_permission(&self, descriptor: &PermissionDescriptor) {
         if self.is_enabled() {
-            self.lock().deny.push(descriptor.clone());
+            let mut policy = self.lock();
+            if !policy.deny.iter().any(|rule| rule.covers(descriptor, true)) {
+                policy.deny.push(descriptor.clone());
+            }
         }
     }
 
@@ -688,6 +691,51 @@ mod tests {
         let other = parent.inherit();
         parent.revoke(&env);
         assert!(!other.query(&env).granted());
+    }
+
+    #[test]
+    fn restricted_children_cannot_add_ungranted_permissions() {
+        let parent = PermissionsContainer::builder()
+            .allow(desc(PermissionKind::Net, "localhost:3000"))
+            .build();
+        let allowed = desc(PermissionKind::Net, "localhost:3000");
+        let denied = desc(PermissionKind::Net, "localhost:3001");
+        assert!(
+            PermissionsContainer::builder()
+                .allow(denied)
+                .build_child(&parent)
+                .is_err()
+        );
+        let child = PermissionsContainer::builder()
+            .allow(allowed.clone())
+            .build_child(&parent)
+            .unwrap();
+        assert!(child.query(&allowed).granted());
+        parent.drop_permission(&allowed);
+        assert!(!child.query(&allowed).granted());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn denied_path_matches_symlink_target() {
+        let path = std::env::temp_dir().join(format!("tuki-permissions-{}", std::process::id()));
+        std::fs::create_dir(&path).unwrap();
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _cleanup = Cleanup(path.clone());
+        std::fs::create_dir(path.join("secret")).unwrap();
+        std::os::unix::fs::symlink(path.join("secret"), path.join("alias")).unwrap();
+        let denied = PermissionDescriptor::new_at(PermissionKind::Read, "secret", &path).unwrap();
+        let alias = PermissionDescriptor::new_at(PermissionKind::Read, "alias", &path).unwrap();
+        let policy = PermissionsContainer::builder()
+            .allow_all()
+            .deny(denied)
+            .build();
+        assert!(!policy.query(&alias).granted());
     }
 
     #[test]
