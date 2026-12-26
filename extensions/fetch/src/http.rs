@@ -426,6 +426,12 @@ fn net_descriptor(
         .map_err(|error| error.to_string())
 }
 
+struct RedirectOptions {
+    mode: String,
+    permission: tuki_core::permissions::PermissionsContainer,
+    origin: (Option<String>, Vec<tuki_core::permissions::PermissionFrame>),
+}
+
 async fn request(
     client: Client,
     mut url: Url,
@@ -433,10 +439,13 @@ async fn request(
     mut headers: HeaderMap,
     mut body: Option<Bytes>,
     replayable: bool,
-    redirect: String,
-    permission: tuki_core::permissions::PermissionsContainer,
-    origin: (Option<String>, Vec<tuki_core::permissions::PermissionFrame>),
+    redirect: RedirectOptions,
 ) -> std::result::Result<HttpResponse, String> {
+    let RedirectOptions {
+        mode: redirect,
+        permission,
+        origin,
+    } = redirect;
     let mut urls = vec![serialized_url(&url)];
     // The transport owns framing. Do not allow contradictory length or transfer encodings.
     if headers.contains_key("transfer-encoding") {
@@ -630,7 +639,7 @@ pub fn fetch_send<'js>(
         tokio::select! {
             biased;
             _ = abort.notify.notified() => Err("Fetch aborted".to_owned()),
-            result = request(client, url, method, headers, body, replayable, redirect, permission, origin) => result,
+            result = request(client, url, method, headers, body, replayable, RedirectOptions { mode: redirect, permission, origin }) => result,
         }
     })
 }

@@ -297,7 +297,9 @@ impl ModuleResolution {
             )
         };
 
-        if let Some(result) = self.registry.resolve(base, name) {
+        if !name.starts_with("npm:")
+            && let Some(result) = self.registry.resolve(base, name)
+        {
             return result
                 .map(str::to_owned)
                 .map_err(|cause| error("ERR_ACCESS_DENIED", cause.to_string()));

@@ -264,6 +264,14 @@ pub fn process_dlopen<'js>(ctx: Ctx<'js>, module: Object<'js>, filename: String)
 
 #[tuki_core::op]
 pub fn process_umask(ctx: Ctx<'_>, mask: Option<u32>) -> Result<u32> {
+    if mask.is_some() {
+        tuki_core::permissions::check_resource(
+            ctx,
+            tuki_core::permissions::PermissionKind::Sys,
+            "umask",
+            "process.umask",
+        )?;
+    }
     if mask.is_some() && !state::with_state(ctx, |state| Ok(state.get::<ProcessUmask>().is_ok()))? {
         return Err(tuki_core::values::Error::message(
             "Changing the host umask is unavailable",
@@ -310,6 +318,18 @@ pub fn process_cwd() -> Result<String> {
 /// Changes the working directory of the whole host process.
 #[tuki_core::op]
 pub fn process_chdir(ctx: Ctx<'_>, directory: String) -> Result<()> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Read,
+        &directory,
+        "process.chdir",
+    )?;
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "chdir",
+        "process.chdir",
+    )?;
     if !state::with_state(ctx, |state| Ok(state.get::<ProcessChdir>().is_ok()))? {
         return Err(tuki_core::values::Error::message(
             "Changing the host working directory is unavailable",
@@ -694,6 +714,12 @@ fn unavailable(message: &str) -> tuki_core::values::Error {
 /// Signal a host process. Unlike process.exit(), this is explicitly an OS operation.
 #[tuki_core::op]
 pub fn process_kill(ctx: Ctx<'_>, pid: i32, signal: i32) -> Result<bool> {
+    tuki_core::permissions::check_resource(
+        ctx,
+        tuki_core::permissions::PermissionKind::Sys,
+        "kill",
+        "process.kill",
+    )?;
     let result = send_signal(pid, signal);
     result
         .map(|()| true)
