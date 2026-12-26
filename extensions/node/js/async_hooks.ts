@@ -505,14 +505,17 @@ export class AsyncResource {
             resource: this,
         };
 
-        emitHook('before', [this.#asyncId]);
         ArrayPrototypePush(scopes, scope);
 
         try {
-            return inContext<R>(this.#context, fn, thisArg, args);
+            emitHook('before', [this.#asyncId]);
+            try {
+                return inContext<R>(this.#context, fn, thisArg, args);
+            } finally {
+                emitHook('after', [this.#asyncId]);
+            }
         } finally {
             ArrayPrototypePop(scopes);
-            emitHook('after', [this.#asyncId]);
         }
     }
 
