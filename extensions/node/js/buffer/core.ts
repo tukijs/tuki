@@ -543,10 +543,11 @@ function indexOfOffset(length, offset, needleLength, isForward) {
     return isForward ? -1 : length - 1;
 }
 
-function matchesAt(haystack, needle, position, unit) {
-    const needleLength = TypedArrayLength(needle) - (TypedArrayLength(needle) % unit);
+function matchesAt(haystack, needle, position, unit, firstUnchecked) {
+    const length = TypedArrayLength(needle);
+    const needleLength = length - (length % unit);
 
-    for (let i = 0; i < needleLength; i++) {
+    for (let i = firstUnchecked; i < needleLength; i++) {
         if (haystack[position + i] !== needle[i]) {
             return false;
         }
@@ -607,16 +608,21 @@ function searchBytes(buffer, needle, offset, isForward, end, unit) {
 
     const matchLength = needleLength - (needleLength % unit);
     const last = searchEnd - matchLength;
+    // Reject mismatches in the scan before calling the full matcher. Coercing a
+    // non-numeric end can resize or detach the needle, so let the matcher recheck it.
+    const firstUnchecked = typeof end === 'number' ? 1 : 0;
 
     if (isForward) {
         for (let position = start; position <= last; position += unit) {
-            if (matchesAt(haystack, needle, position, unit)) {
+            if (firstUnchecked && haystack[position] !== needle[0]) continue;
+            if (matchesAt(haystack, needle, position, unit, firstUnchecked)) {
                 return position;
             }
         }
     } else {
         for (let position = MathMin(start, last - (last % unit)); position >= 0; position -= unit) {
-            if (matchesAt(haystack, needle, position, unit)) {
+            if (firstUnchecked && haystack[position] !== needle[0]) continue;
+            if (matchesAt(haystack, needle, position, unit, firstUnchecked)) {
                 return position;
             }
         }
