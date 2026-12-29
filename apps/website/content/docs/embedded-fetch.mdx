@@ -5,6 +5,12 @@ description: 'Invoke a JavaScript Fetch handler from Rust without a server.'
 
 A Rust host can run a worker-style ES module without starting an HTTP server.
 
+```toml title="Cargo.toml"
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+tuki-runtime = { git = "https://github.com/tukijs/tuki", rev = "673c2f644ad2" }
+```
+
 ```ts
 // worker.mts
 let requests = 0;

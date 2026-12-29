@@ -2,10 +2,9 @@ import { createGetUrl } from 'fumadocs-core/source';
 
 export const appName = 'Tuki';
 export const headline = [
-    'JavaScript and',
-    'TypeScript runtime',
-    'based on',
-    'LibJS engine',
+    'A lightweight JavaScript',
+    'and TypeScript runtime',
+    'built on LibJS',
 ] as const;
 export const appDescription = headline.join(' ');
 export const docsRoute = '/docs';

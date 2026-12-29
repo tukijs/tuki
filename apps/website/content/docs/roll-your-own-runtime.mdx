@@ -1,0 +1,152 @@
+---
+title: Roll your own runtime
+description: Build a TypeScript runner in Rust with console output, timers and a built-in module of your own.
+---
+
+Build `minits`, a command that runs a local JavaScript or TypeScript file. You'll choose
+which APIs the file can use, then give it a way to read the version of your Rust program.
+
+## Create the runner
+
+Install Rust 1.98.0 and the [LibJS build tools](/docs/libjs#default-build) for your platform.
+
+```bash
+cargo new minits
+cd minits
+```
+
+Replace the empty `[dependencies]` section in `Cargo.toml`. Pin all four Tuki crates
+to the same revision so the extensions use the same core types.
+
+```toml title="Cargo.toml"
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+tuki-core = { git = "https://github.com/tukijs/tuki", rev = "673c2f644ad2" }
+tuki-console = { git = "https://github.com/tukijs/tuki", rev = "673c2f644ad2" }
+tuki-inspect = { git = "https://github.com/tukijs/tuki", rev = "673c2f644ad2" }
+tuki-timers = { git = "https://github.com/tukijs/tuki", rev = "673c2f644ad2" }
+```
+
+If Cargo reports `unknown remote object format 'sha256'`, see
+[Cargo's Git support for SHA-256 repositories](https://github.com/rust-lang/cargo/issues/14942).
+
+## Choose the APIs
+
+Replace `src/main.rs` with the runner. The core builder starts without standard API
+extensions. The console uses `inspect` to format values, and the timers extension
+provides `setTimeout`.
+
+```rust title="src/main.rs"
+use tuki_core::Tuki;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let entry = std::env::args_os().nth(1).ok_or("Usage: minits <file>")?;
+    let path = entry.to_str().ok_or("Expected a UTF-8 path")?;
+
+    let mut runtime = Tuki::builder()
+        .extension(tuki_inspect::init())
+        .extension(tuki_console::init())
+        .extension(tuki_timers::init())
+        .build()?;
+
+    runtime.execute_main_module(path).await?;
+    Ok(())
+}
+```
+
+The Tuki CLI uses the same `execute_main_module` method. It loads the entry file and
+its imports, evaluates the code and drives the event loop. Tokio's current-thread
+runtime keeps the JavaScript engine on the thread that created it.
+
+## Run a TypeScript file
+
+Save this file beside `Cargo.toml`. The `.mts` extension tells Tuki to load it as a
+TypeScript ES module.
+
+```ts title="reminder.mts"
+const remind = (task: string, delay: number) => {
+    setTimeout(() => console.log(task), delay);
+};
+
+remind('Check the build', 50);
+console.log('Reminder set');
+```
+
+```bash
+cargo run --quiet -- reminder.mts
+```
+
+```text title="Output"
+Reminder set
+Check the build
+```
+
+The script schedules a reminder and prints the first line immediately. The timer
+keeps the runtime alive until its callback prints the second line. Try removing
+`.extension(tuki_timers::init())` and running it again. You'll get a `ReferenceError`
+at `setTimeout`. Restore the line before continuing.
+
+## Add a built-in module
+
+Let scripts import the runner's version from `minits:host`. Define a Rust operation
+that reads the package version Cargo supplies at compile time.
+
+```rust title="src/host.rs"
+use tuki_core::{extension, op};
+
+#[op]
+fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+extension! {
+    name = "minits",
+    ops = [version],
+    modules = {
+        minits { "host" => js("host.js") }
+    },
+}
+```
+
+The extension embeds `host.js` at build time. Only the extension can import its
+private operations. The public module exports the resulting string.
+
+```js title="src/host.js"
+import { version } from 'tuki:minits/ops';
+
+export const runtimeVersion = version();
+```
+
+Add `mod host;` at the top of `src/main.rs` and register the extension just before
+`.build()`.
+
+```rust
+let mut runtime = Tuki::builder()
+    .extension(tuki_inspect::init())
+    .extension(tuki_console::init())
+    .extension(tuki_timers::init())
+    .extension(host::init())
+    .build()?;
+```
+
+Create a second entry file beside `Cargo.toml`.
+
+```ts title="version.mts"
+import { runtimeVersion } from 'minits:host';
+
+console.log(`minits ${runtimeVersion}`);
+```
+
+```bash
+cargo run --quiet -- version.mts
+```
+
+```text title="Output"
+minits 0.1.0
+```
+
+For the standard API set, use [`tuki_runtime::builder()`](/docs/extensions).
+To give each runtime its own Rust state, see the
+[counter extension](/docs/extensions#external-extension-example).
+Run only trusted scripts. Choosing extensions does not sandbox the code.

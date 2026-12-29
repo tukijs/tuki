@@ -14,7 +14,15 @@ export const metadata: Metadata = {
     },
     description: appDescription,
     icons: {
-        icon: { url: `${basePath}/lamp.svg`, type: 'image/svg+xml' },
+        icon: [
+            {
+                url: `${basePath}/favicon.ico`,
+                type: 'image/x-icon',
+                sizes: '16x16 32x32 48x48 64x64',
+            },
+            { url: `${basePath}/icon.png`, type: 'image/png', sizes: '256x256' },
+            { url: `${basePath}/lamp.svg`, type: 'image/svg+xml', sizes: 'any' },
+        ],
         apple: { url: `${basePath}/apple-icon.png`, sizes: '180x180' },
     },
     // Link previews need absolute image URLs, which require the site origin.

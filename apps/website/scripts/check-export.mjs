@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 
 const website = fileURLToPath(new URL('../', import.meta.url));
 const output = path.join(website, 'out');
@@ -45,8 +46,13 @@ async function visit(directory) {
     for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
         if (entry.name === '_next') continue;
         const filename = path.join(directory, entry.name);
-        if (entry.isDirectory()) await visit(filename);
-        else if (entry.name.endsWith('.html')) {
+        if (entry.isDirectory()) {
+            await visit(filename);
+        } else if (entry.name === 'image.png') {
+            // Local builds without a site URL omit social metadata but still export the images.
+            const route = path.relative(output, filename).split(path.sep).join('/');
+            if (route.startsWith('og/')) socialImages.add(`/${route}`);
+        } else if (entry.name.endsWith('.html')) {
             pages++;
             const source = await fs.readFile(filename, 'utf8');
             for (const match of source.matchAll(/<meta property="og:image" content="([^"]+)"/g)) {
@@ -90,6 +96,16 @@ for (const image of socialImages) {
         bytes.readUInt32BE(20) !== 630
     ) {
         failures.add(`Invalid 1200×630 PNG social image: ${image}`);
+        continue;
+    }
+
+    const background = await sharp(bytes)
+        .extract({ left: 0, top: 0, width: 1, height: 1 })
+        .ensureAlpha()
+        .raw()
+        .toBuffer();
+    if (background.some((channel) => channel < 230)) {
+        failures.add(`Expected a light background for ${image}`);
     }
 }
 for (const installer of ['install.sh', 'install.ps1']) {
@@ -101,11 +117,29 @@ for (const installer of ['install.sh', 'install.ps1']) {
         failures.add(`Installer differs from source: /${installer}`);
     }
 }
+// Check the rendered homepage, excluding the serialized React payload.
+const homepage = (await fs.readFile(path.join(output, 'index.html'), 'utf8'))
+    .split('</main>')[0]
+    .replaceAll('<!-- -->', '');
 const catalog = JSON.parse(
     await fs.readFile(path.join(output, 'compatibility-data/catalog.json'), 'utf8'),
 );
-if (catalog.schemaVersion !== 1 || !Array.isArray(catalog.reports))
+if (catalog.schemaVersion !== 1 || !Array.isArray(catalog.reports)) {
     failures.add('Invalid static compatibility catalog');
+} else {
+    for (const suite of ['node', 'wpt']) {
+        const latest = catalog.reports.findLast(
+            (report) => report.suite === suite && catalog.latest[report.key] === report.snapshotId,
+        );
+        const progress = latest?.totals.metrics.overallProgress;
+        if (!progress?.denominator) continue;
+
+        const percent = ((progress.numerator / progress.denominator) * 100).toFixed(2);
+        if (!homepage.includes(`${percent}%`)) {
+            failures.add(`Missing homepage progress for ${suite}: ${percent}%`);
+        }
+    }
+}
 const benchmarks = JSON.parse(
     await fs.readFile(path.join(output, 'benchmark-data/catalog.json'), 'utf8'),
 );
@@ -115,9 +149,19 @@ if (benchmarks.schemaVersion !== 1 || !Array.isArray(benchmarks.datasets)) {
     for (const dataset of benchmarks.datasets) {
         if (!dataset.operations?.length) failures.add(`Empty benchmark dataset: ${dataset.id}`);
         for (const operation of dataset.operations ?? []) {
+            const homepageChart =
+                dataset.id === 'http-release-native-default-wrk' &&
+                operation.metric === 'successfulRps' &&
+                operation.connections === 100 &&
+                operation.values.some((value) => value.runtime === 'tuki');
             for (const value of operation.values) {
                 if (!Number.isFinite(value.median) || value.count < 1) {
                     failures.add(`Invalid benchmark samples: ${dataset.id}/${operation.id}`);
+                } else if (
+                    homepageChart &&
+                    !homepage.includes(Math.round(value.median).toLocaleString('en-US'))
+                ) {
+                    failures.add(`Missing homepage HTTP throughput for ${value.runtime}`);
                 }
             }
         }

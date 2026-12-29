@@ -12,6 +12,6 @@ export async function GET(
     { params }: RouteContext<'/og/reports/[report]/image.png'>,
 ) {
     const { report } = await params;
-    const { title } = reports[report as keyof typeof reports];
-    return createOgImage({ title });
+    const { title, description } = reports[report as keyof typeof reports];
+    return createOgImage({ section: 'Reports', title, description });
 }
