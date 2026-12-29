@@ -5,12 +5,7 @@
 // The console can write to either a stream-like sink or a function. Node-specific
 // process streams, colors, warnings and diagnostics are installed by an optional adapter.
 
-import {
-    formatWithOptions,
-    inspect,
-    getStringWidth,
-    previewIteratorEntries,
-} from 'tuki:inspect/inspect';
+import { lazyModule } from 'tuki:core/lazy';
 import { types } from 'tuki:inspect/types';
 import { primordials } from 'tuki:core/primordials';
 import {
@@ -21,6 +16,18 @@ import {
     validateOneOf,
 } from 'tuki:inspect/errors';
 import { monotonicNow, print } from 'tuki:console/ops';
+
+export { refreshBuiltinObjectNames } from 'tuki:inspect/config';
+
+// Single-string writes and unused consoles don't need the value formatter.
+// Cache the namespace so repeated writes and table cells stay in JavaScript.
+type Formatter = typeof import('tuki:inspect/inspect');
+const loadFormatter = lazyModule<Formatter>('tuki:inspect/inspect');
+let formatter: Formatter | undefined;
+
+function loadInspect(): Formatter {
+    return (formatter ??= loadFormatter());
+}
 
 const {
     Boolean: BooleanCtor,
@@ -432,7 +439,7 @@ const prototypeInternals = {
         }
         const opts = this[kGetInspectOptions](inspectStream(this, true));
         ArrayPrototypeUnshift(args, opts);
-        return ReflectApply(formatWithOptions, null, args);
+        return ReflectApply(loadInspect().formatWithOptions, null, args);
     },
 
     [kFormatForStderr](args) {
@@ -445,7 +452,7 @@ const prototypeInternals = {
         }
         const opts = this[kGetInspectOptions](inspectStream(this, false));
         ArrayPrototypeUnshift(args, opts);
-        return ReflectApply(formatWithOptions, null, args);
+        return ReflectApply(loadInspect().formatWithOptions, null, args);
     },
 };
 
@@ -566,7 +573,7 @@ const consoleMethods = {
     dir(object, options) {
         this[kWriteToConsole](
             kUseStdout,
-            inspect(object, {
+            loadInspect().inspect(object, {
                 customInspect: false,
                 ...this[kGetInspectOptions](inspectStream(this, true)),
                 ...options,
@@ -701,7 +708,7 @@ const consoleMethods = {
                 breakLength: Infinity,
                 ...this[kGetInspectOptions](inspectStream(this, true)),
             };
-            return inspect(v, opt);
+            return loadInspect().inspect(v, opt);
         };
         const getIndexArray = (length) => {
             const indexes = [];
@@ -715,7 +722,7 @@ const consoleMethods = {
         let isKeyValue = false;
         let i = 0;
         if (mapIter) {
-            const res = previewIteratorEntries(tabularData);
+            const res = loadInspect().previewIteratorEntries(tabularData);
             tabularData = res[0];
             isKeyValue = res[1];
         }
@@ -744,7 +751,7 @@ const consoleMethods = {
         }
 
         const setIter = isSetIterator(tabularData);
-        if (setIter) tabularData = previewIteratorEntries(tabularData)[0];
+        if (setIter) tabularData = loadInspect().previewIteratorEntries(tabularData)[0];
 
         const setlike = setIter || mapIter || isSet(tabularData);
         if (setlike) {
@@ -833,7 +840,7 @@ const renderRow = (row, columnWidths) => {
     let out = tableChars.left;
     for (let i = 0; i < row.length; i++) {
         const cell = row[i];
-        const len = getStringWidth(cell);
+        const len = loadInspect().getStringWidth(cell);
         const needed = columnWidths[i] - len;
         // round(needed) + ceil(needed) will always add up to the amount
         // of spaces we need while also left justifying the output.
@@ -846,7 +853,7 @@ const renderRow = (row, columnWidths) => {
 
 const cliTable = (head, columns) => {
     const rows = [];
-    const columnWidths = ArrayPrototypeMap(head, (h) => getStringWidth(h));
+    const columnWidths = ArrayPrototypeMap(head, (h) => loadInspect().getStringWidth(h));
     let longestColumn = -Infinity;
     for (let i = 0; i < columns.length; i++) {
         longestColumn = MathMax(longestColumn, columns[i].length);
@@ -858,7 +865,7 @@ const cliTable = (head, columns) => {
             if (rows[j] === undefined) rows[j] = [];
             const value = (rows[j][i] = ObjectPrototypeHasOwnProperty(column, j) ? column[j] : '');
             const width = columnWidths[i] || 0;
-            const counted = getStringWidth(value);
+            const counted = loadInspect().getStringWidth(value);
             columnWidths[i] = MathMax(width, counted);
         }
     }

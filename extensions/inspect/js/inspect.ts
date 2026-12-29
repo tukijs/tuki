@@ -1,6 +1,6 @@
 // Port of Node's lib/internal/util/inspect.js. The structure follows Node so that changes
 // upstream can be carried over. Differences are noted where Tuki lacks an engine hook.
-import types from 'tuki:inspect/types';
+import * as types from 'tuki:inspect/types';
 import { isBuiltinModule } from 'tuki:core/ops';
 import { primordials } from 'tuki:core/primordials';
 import { invalidArgType, validateObject, validateString } from 'tuki:inspect/errors';
@@ -10,7 +10,7 @@ import {
     utilProxyDetails,
     utilStringWidth,
 } from 'tuki:inspect/ops';
-import { inspectCwd } from 'tuki:inspect/config';
+import { inspectCwd, isBuiltinObjectName } from 'tuki:inspect/config';
 
 const {
     Array,
@@ -127,7 +127,7 @@ const {
     SetPrototypeDelete,
 } = primordials;
 
-const TypedArrayPrototype = ObjectGetPrototypeOf(Uint8Array.prototype);
+const TypedArrayPrototype = TypedArray.prototype;
 
 const ArrayPrototype = Array.prototype;
 const ArrayBufferPrototype = ArrayBuffer.prototype;
@@ -411,19 +411,6 @@ function validateInspectOptions(value, name, flags) {
 
     validateObject(value, name);
 }
-
-const builtInObjects = new SafeSet();
-
-export function refreshBuiltinObjectNames(): void {
-    const names = ObjectGetOwnPropertyNames(globalThis);
-    for (let i = 0; i < names.length; i++) {
-        if (RegExpPrototypeExec(/^[A-Z][a-zA-Z0-9]+$/, names[i]) !== null) {
-            builtInObjects.add(names[i]);
-        }
-    }
-}
-
-refreshBuiltinObjectNames();
 
 // https://tc39.es/ecma262/#sec-IsHTMLDDA-internal-slot
 const isUndetectableObject = (v) => typeof v === 'undefined' && v !== undefined;
@@ -773,7 +760,22 @@ function inspect(value: unknown, opts?: InspectOptions | boolean) {
     if (ctx.maxStringLength === null) ctx.maxStringLength = Infinity;
     return formatValue(ctx, value, 0);
 }
+
+// This module can run after user code. Create own properties before assigning
+// them so inherited setters on Function.prototype cannot intercept initialization.
+function defineInspectProperty(name: string): void {
+    ObjectDefineProperty(inspect, name, {
+        __proto__: null,
+        value: undefined,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+    } as PropertyDescriptor);
+}
+
+defineInspectProperty('custom');
 inspect.custom = customInspectSymbol;
+defineInspectProperty('defaultOptions');
 inspect.defaultOptions = inspectDefaultOptions;
 
 ObjectDefineProperty(inspect, 'defaultOptions', {
@@ -794,6 +796,7 @@ ObjectDefineProperty(inspect, 'defaultOptions', {
 // reset code as second entry.
 const defaultFG = 39;
 const defaultBG = 49;
+defineInspectProperty('colors');
 inspect.colors = {
     __proto__: null,
     reset: [0, 0],
@@ -872,6 +875,7 @@ defineColorAlias('doubleunderline', 'doubleUnderline');
 
 // TODO(BridgeAR): Add function style support for more complex styles.
 // Don't use 'blue' not visible on cmd.exe
+defineInspectProperty('styles');
 inspect.styles = ObjectAssign(
     { __proto__: null },
     {
@@ -1043,7 +1047,7 @@ function getConstructorName(obj, ctx, recurseTimes, protoProps) {
         ) {
             if (
                 protoProps !== undefined &&
-                (firstProto !== obj || !builtInObjects.has(descriptor.value.name))
+                (firstProto !== obj || !isBuiltinObjectName(descriptor.value.name))
             ) {
                 addPrototypeProperties(ctx, tmp, firstProto || tmp, recurseTimes, protoProps);
             }
@@ -1098,7 +1102,7 @@ function addPrototypeProperties(ctx, main, obj, recurseTimes, output) {
             if (
                 descriptor !== undefined &&
                 typeof descriptor.value === 'function' &&
-                builtInObjects.has(descriptor.value.name)
+                isBuiltinObjectName(descriptor.value.name)
             ) {
                 return;
             }
@@ -2872,7 +2876,7 @@ function hasBuiltInToString(value) {
     return (
         descriptor !== undefined &&
         typeof descriptor.value === 'function' &&
-        builtInObjects.has(descriptor.value.name)
+        isBuiltinObjectName(descriptor.value.name)
     );
 }
 
