@@ -1049,6 +1049,15 @@
     "lines": 37
   },
   {
+    "id": "npm/vite.mjs",
+    "suite": "npm",
+    "mode": "npm",
+    "runtimes": ["tuki"],
+    "file": "tests/npm-smoke/vite.mjs",
+    "timeout": 60000,
+    "lines": 2
+  },
+  {
     "id": "npm/nextjs.mjs",
     "suite": "npm",
     "mode": "npm",
