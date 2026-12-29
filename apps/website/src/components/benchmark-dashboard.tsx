@@ -182,8 +182,16 @@ export function BenchmarkDashboard() {
                     </svg>
                 </figure>
             )}
-            <div className="compatibility-table">
-                <table>
+            <span className="text-sm text-fd-muted-foreground sm:hidden">
+                Scroll horizontally to see all columns.
+            </span>
+            <div
+                className="compatibility-table"
+                role="region"
+                aria-label={`${operation.label} benchmark results`}
+                tabIndex={0}
+            >
+                <table className="whitespace-nowrap">
                     <thead>
                         <tr>
                             <th>Runtime</th>
