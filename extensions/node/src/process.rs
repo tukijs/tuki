@@ -434,6 +434,11 @@ pub fn process_uptime(ctx: Ctx<'_>) -> Result<f64> {
     Ok(elapsed(ctx)?.as_secs_f64())
 }
 
+#[tuki_core::op]
+pub fn process_active_resources_info(ctx: Ctx<'_>) -> Result<Vec<String>> {
+    scheduling::active_resources(ctx)
+}
+
 /// Host RSS, followed by per-VM heap capacity, occupied cells, external memory,
 /// and the ArrayBuffer subset of that external memory.
 #[tuki_core::op]

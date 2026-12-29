@@ -25,6 +25,7 @@ import {
     processKill,
     processPrintWarning,
     processRegisterLifecycle,
+    processActiveResourcesInfo,
     processSignalStart,
     processSignalWait,
     processSignalStop,
@@ -499,6 +500,10 @@ export function uptime(): number {
     return processUptime();
 }
 
+export function getActiveResourcesInfo(): string[] {
+    return processActiveResourcesInfo();
+}
+
 let signalNames: Record<string, number> | undefined;
 // The OS umask belongs to the host process, not the VM.
 export function umask(mask?: number | string): number {
@@ -851,6 +856,7 @@ const processProperties = {
     getBuiltinModule,
     dlopen,
     uptime,
+    getActiveResourcesInfo,
     hrtime,
     memoryUsage,
     cpuUsage,

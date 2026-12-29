@@ -29,6 +29,7 @@ export {
     getegid,
     getgroups,
     uptime,
+    getActiveResourcesInfo,
     kill,
     emitWarning,
     hrtime,

@@ -145,6 +145,7 @@ not updated when `process.exitCode` changes.
 | `version`, `versions`, `release`          | Tuki version and commit, LibJS revision. See below.                            |
 | `exitCode`                                | Validated like Node and reported to the embedder after normal completion.      |
 | `cwd()`                                   | The host working directory. Filesystem APIs resolve relative paths against it. |
+| `getActiveResourcesInfo()`                | Snapshot of referenced tasks currently keeping this runtime alive.             |
 | `uptime()`, `hrtime()`, `hrtime.bigint()` | Monotonic time since the runtime was created.                                  |
 | `memoryUsage()`, `memoryUsage.rss()`      | Host RSS and per-VM heap statistics. See below.                                |
 | `nextTick(callback, ...args)`             | See [`process.nextTick`](#processnexttick).                                    |
@@ -158,6 +159,13 @@ reads back as `0` in both runtimes.
 `process.loadEnvFile(path = '.env')` reads a dotenv file (string paths only), preserving
 existing environment entries. `process.getBuiltinModule(id)` returns an installed public
 Node module or `undefined`. Private modules remain inaccessible.
+
+`process.getActiveResourcesInfo()` returns one string per referenced task currently
+keeping the runtime alive. `Timeout` includes timeout and interval handles, and `Immediate`
+identifies immediate handles. Tuki reports generic native operations as `Async` and
+persistent host event sources as `EventSource`; these labels replace Node/libuv-specific
+resource names. The result is sorted by label and includes repeated labels when multiple
+tasks of the same kind are active.
 
 `process.env` coerces assigned values to strings. It rejects symbol keys and accessor or
 non-writable property descriptors with Node's errors. On Windows, names are matched without
@@ -279,7 +287,7 @@ The runtime dispatches `beforeExit`, `exit`, `unhandledRejection`, `rejectionHan
 
 ### Timer handles
 
-Global and `node:timers` callbacks return lightweight Timeout or Immediate handles. `ref()` and `unref()` return the same handle and control whether pending work keeps the runtime alive. `hasRef()` reports the reference flag. Unreferenced callbacks may still execute while referenced work is pending. Existing numeric and string IDs remain accepted by clear functions. The `node:timers/promises` timeout, interval and immediate APIs also accept `{ ref: false }`. Callback `this` remains the global object. `refresh()` restarts a timeout or interval, and disposal is not implemented.
+Global and `node:timers` callbacks return lightweight Timeout or Immediate handles. `ref()` and `unref()` return the same handle and control whether pending work keeps the runtime alive. `hasRef()` reports the reference flag. Unreferenced callbacks may still execute while referenced work is pending. Existing numeric and string IDs remain accepted by clear functions. The `node:timers/promises` timeout, interval and immediate APIs also accept `{ ref: false }`. Callback `this` remains the global object. `refresh()` restarts a timeout or interval. Timeout and Immediate handles implement `[Symbol.dispose]()` to cancel their pending task.
 
 The event loop runs Node's phases in order on each iteration. First it runs every timeout and interval that is due, then native completions such as I/O, then the immediates that were queued before that step began. An immediate queued by an immediate runs on the next iteration, and an immediate queued from an I/O callback runs before a zero delay timeout queued there. Timeouts and intervals are kept in a deadline-ordered queue inside the loop rather than as separate Tokio sleeps, and timers that are due at the same millisecond run in the order they were created.
 

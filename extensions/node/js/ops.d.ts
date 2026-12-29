@@ -61,6 +61,7 @@ declare module 'tuki:node/ops' {
     export function processSetTitle(title: string): string | undefined;
     export function processHrtime(): [number, number];
     export function processUptime(): number;
+    export function processActiveResourcesInfo(): string[];
     export function processKill(pid: number, signal: number): boolean;
     export function processPrintWarning(message: string): void;
     export function processRegisterLifecycle(

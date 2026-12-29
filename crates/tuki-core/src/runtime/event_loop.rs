@@ -597,6 +597,29 @@ impl EventLoop {
         self.state.has_pending_tasks()
     }
 
+    pub(crate) fn active_resources(ctx: Ctx<'_>) -> values::Result<Vec<String>> {
+        let state = host::event_loop(ctx)?;
+        let inner = state.0.borrow();
+        let mut resources = inner
+            .pending
+            .values()
+            .filter(|task| task.referenced)
+            .map(|task| {
+                let kind = match &task.kind {
+                    PendingKind::Timer(TimerKind::Immediate) => "Immediate",
+                    PendingKind::Timer(_) => "Timeout",
+                    PendingKind::Async => "Async",
+                    PendingKind::Source(_) => "EventSource",
+                    PendingKind::AsyncWaitTimeout(_) => "AtomicsWaitTimeout",
+                };
+                kind.to_owned()
+            })
+            .collect::<Vec<_>>();
+        resources.sort_unstable();
+
+        Ok(resources)
+    }
+
     pub(crate) fn schedule_timer<'js>(
         ctx: Ctx<'js>,
         callback: Function<'js>,

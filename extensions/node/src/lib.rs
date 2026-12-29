@@ -46,12 +46,13 @@ use os::{
 };
 pub use process::{ProcessChdir, ProcessConfig, ProcessUmask};
 use process::{
-    navigator_identity, process_chdir, process_check_env, process_config, process_credentials,
-    process_cwd, process_dlopen, process_env_allowed, process_exit, process_groups, process_hrtime,
-    process_kill, process_memory_usage, process_permission_drop, process_permission_has,
-    process_permissions_enabled, process_print_diagnostic, process_print_warning,
-    process_register_lifecycle, process_resource_usage, process_rss, process_set_exit_code,
-    process_umask, process_uptime, queue_next_tick,
+    navigator_identity, process_active_resources_info, process_chdir, process_check_env,
+    process_config, process_credentials, process_cwd, process_dlopen, process_env_allowed,
+    process_exit, process_groups, process_hrtime, process_kill, process_memory_usage,
+    process_permission_drop, process_permission_has, process_permissions_enabled,
+    process_print_diagnostic, process_print_warning, process_register_lifecycle,
+    process_resource_usage, process_rss, process_set_exit_code, process_umask, process_uptime,
+    queue_next_tick,
 };
 use sea::{sea_asset, sea_asset_keys, sea_is_sea};
 
@@ -136,6 +137,7 @@ extension! {
         sea_asset_keys,
         sea_is_sea,
         process_exit,
+        process_active_resources_info,
         process_hrtime,
         process_memory_usage,
         process_resource_usage,

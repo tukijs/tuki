@@ -52,6 +52,11 @@ pub fn timer_has_ref(ctx: Ctx<'_>, id: TaskId) -> Result<bool> {
     EventLoop::timer_has_ref(ctx, id)
 }
 
+/// Snapshot the kinds of referenced tasks currently keeping this runtime alive.
+pub fn active_resources(ctx: Ctx<'_>) -> Result<Vec<String>> {
+    EventLoop::active_resources(ctx)
+}
+
 /// Queue `callback` to run at the next checkpoint, before promise jobs. Ticks run in
 /// FIFO order with the elements of `arguments` as parameters and `this` undefined. A tick
 /// queued by another tick runs in the same checkpoint. A throwing tick stops the execution.

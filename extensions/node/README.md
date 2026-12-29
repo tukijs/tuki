@@ -14,6 +14,7 @@ Included by the standard runtime through its `node` Cargo feature. Embedders usi
 
 Buffer and process are installed as lazy globals and share identity with their module exports. `node:buffer` also exports the same `Blob` and `File` constructors installed by the Blob extension rather than defining separate classes. `resolveObjectURL()` returns a Blob for a registered object URL, or `undefined` after revocation or for an unknown URL. The legacy `global` alias is identical to `globalThis`. The embedder supplies `ProcessConfig` separately for each runtime. `process.nextTick()` and exit requests delegate to core scheduling and termination.
 
+`process.getActiveResourcesInfo()` returns a sorted snapshot of referenced scheduler tasks.
 The navigator exposes `hardwareConcurrency`, `language`, `languages`, `platform`, and
 `userAgent`. It shares the affinity-aware CPU count operation with `node:os`, uses LibJS's
 default Intl locale, and reports `Tuki/<version>` rather than impersonating Node.
