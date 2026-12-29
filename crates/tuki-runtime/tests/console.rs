@@ -6,6 +6,24 @@ use tuki_core::stdio::{StdioRedirect, StdioStream};
 use tuki_runtime::Tuki;
 
 #[tokio::test]
+async fn console_defers_inspection_until_a_formatted_write() {
+    let mut runtime = tuki_runtime::builder().build().unwrap();
+    const INSPECT: &str = "tuki:inspect/inspect";
+
+    assert!(!runtime.builtin_declared(INSPECT));
+    runtime
+        .execute_main("new console.Console(() => {}).log('plain');", None)
+        .await
+        .unwrap();
+    assert!(!runtime.builtin_declared(INSPECT));
+    runtime
+        .execute_main("new console.Console(() => {}).log('%d', 42);", None)
+        .await
+        .unwrap();
+    assert!(runtime.builtin_declared(INSPECT));
+}
+
+#[tokio::test]
 async fn console_works_without_the_node_extension() {
     let output = Arc::new(Mutex::new(Vec::new()));
     let captured = output.clone();
