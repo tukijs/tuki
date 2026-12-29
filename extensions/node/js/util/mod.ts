@@ -11,6 +11,7 @@ import {
     validateBoolean,
     validateInteger,
     validateObject,
+    validateString,
 } from 'tuki:node/errors';
 import { parseEnvEntries, queueNextTick, utilSystemErrors } from 'tuki:node/ops';
 import { consoleColorsEnabled } from 'tuki:node/tty-color';
@@ -457,6 +458,21 @@ export function parseArgs(config: ParseArgsConfig = {}) {
                 option.multiple,
             );
         }
+
+        if (!ObjectPrototypeHasOwnProperty(option, 'default')) continue;
+        const value = option.default;
+        if (value === undefined) continue;
+        const key = 'options.' + name + '.default';
+        const validate: (item: unknown, key: string) => void =
+            option.type === 'boolean' ? validateBoolean : validateString;
+        if (option.multiple) {
+            if (!ArrayIsArray(value)) throw invalidArgType(key, 'an instance of Array', value);
+            for (let j = 0; j < value.length; j++) {
+                validate(value[j], key + '[' + j + ']');
+            }
+        } else {
+            validate(value, key);
+        }
     }
 
     function definition(name: string): ParseOption | undefined {
@@ -584,8 +600,12 @@ export function parseArgs(config: ParseArgsConfig = {}) {
     for (let i = 0; i < names.length; i++) {
         const name = names[i];
         const option = definitions[name];
-        if (!ObjectPrototypeHasOwnProperty(values, name) && option.default !== undefined) {
-            values[name] = option.default;
+        if (
+            !ObjectPrototypeHasOwnProperty(values, name) &&
+            ObjectPrototypeHasOwnProperty(option, 'default')
+        ) {
+            const value = option.default;
+            if (value !== undefined) values[name] = value;
         }
     }
     return includeTokens ? { values, positionals, tokens } : { values, positionals };
