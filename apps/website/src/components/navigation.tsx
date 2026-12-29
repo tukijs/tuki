@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { ThemeSwitch } from 'fumadocs-ui/layouts/shared/slots/theme-switch';
 import { useSearchContext } from 'fumadocs-ui/contexts/search';
 
@@ -21,8 +21,8 @@ export function Wordmark({ onClick }: { onClick?: () => void }) {
         <Link className="tuki-wordmark" href="/" onClick={onClick}>
             <Image
                 src={(process.env.NEXT_PUBLIC_BASE_PATH || '') + '/lamp.svg'}
-                width={31}
-                height={38}
+                width={32}
+                height={32}
                 alt=""
                 unoptimized
             />
@@ -48,6 +48,7 @@ export function Navigation() {
     return (
         <header
             className="masthead"
+            data-home={pathname === '/'}
             onKeyDown={(event) => {
                 if (event.key === 'Escape' && open) {
                     setOpen(false);
@@ -119,7 +120,11 @@ export function Navigation() {
                             <path d="m16 16 6 6" />
                         </svg>
                         <span>Search docs</span>
-                        <kbd>{hotKey.map((key) => key.display)}</kbd>
+                        <kbd>
+                            {hotKey.map(({ display }, index) => (
+                                <Fragment key={index}>{display}</Fragment>
+                            ))}
+                        </kbd>
                     </button>
                     <a href={repository} className="masthead-github" aria-label="GitHub">
                         <GithubIcon />
@@ -129,6 +134,15 @@ export function Navigation() {
                         <span className="masthead-theme-label">Appearance</span>
                         <ThemeSwitch mode="light-dark-system" />
                     </div>
+                    {pathname === '/' && (
+                        <Link
+                            className="tuki-button"
+                            href="/docs/installation"
+                            onClick={() => setOpen(false)}
+                        >
+                            Get started
+                        </Link>
+                    )}
                 </div>
             </div>
         </header>

@@ -11,7 +11,9 @@ export async function GET(_req: Request, { params }: RouteContext<'/og/docs/[...
     if (!page) notFound();
 
     return createOgImage({
+        section: 'Docs',
         title: page.data.title,
+        description: page.data.description,
     });
 }
 
