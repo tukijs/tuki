@@ -1,4 +1,4 @@
-import types from 'node:util/types';
+import types, { isPromise } from 'node:util/types';
 export { types };
 import { captureStackFrames, commonjsBuiltin, mapStackFrames } from 'tuki:core/ops';
 import { deepEqual as compareDeep } from 'tuki:node/comparisons';
@@ -50,7 +50,6 @@ const {
     ReflectApply,
     ReflectGetOwnPropertyDescriptor,
     Promise: PromiseCtor,
-    PromiseResolve,
     PromisePrototypeThen,
     SymbolFor,
     ArrayPrototypeSlice,
@@ -163,24 +162,26 @@ export function callbackify(original: Function): Function {
         args.length--;
         const receiver = this;
         const promise = ReflectApply(original, receiver, args);
-        PromisePrototypeThen(
-            PromiseResolve(promise),
-            (value) => queueNextTick(() => ReflectApply(callback, receiver, [null, value])),
-            (reason) => {
-                if (!reason) {
-                    const error = new ErrorCtor(
-                        'Promise was rejected with falsy value',
-                    ) as Error & {
-                        code: string;
-                        reason: unknown;
-                    };
-                    error.code = 'ERR_FALSY_VALUE_REJECTION';
-                    error.reason = reason;
-                    reason = error;
-                }
-                queueNextTick(() => ReflectApply(callback, receiver, [reason]));
-            },
-        );
+        const fulfilled = (value: unknown) =>
+            queueNextTick(() => ReflectApply(callback, receiver, [null, value]));
+        const rejected = (reason: unknown) => {
+            if (!reason) {
+                const error = new ErrorCtor('Promise was rejected with falsy value') as Error & {
+                    code: string;
+                    reason: unknown;
+                };
+                error.code = 'ERR_FALSY_VALUE_REJECTION';
+                error.reason = reason;
+                reason = error;
+            }
+            queueNextTick(() => ReflectApply(callback, receiver, [reason]));
+        };
+        // Subscribe synchronously. Promise.resolve would accept plain values and defer thenables.
+        if (isPromise(promise) && !ObjectPrototypeHasOwnProperty(promise, 'then')) {
+            PromisePrototypeThen(promise, fulfilled, rejected);
+        } else {
+            ReflectApply(promise.then, promise, [fulfilled, rejected]);
+        }
     }
     copyFunctionMetadata(callbackified, original);
     ObjectDefineProperty(callbackified, 'length', {
