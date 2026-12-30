@@ -1,12 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
-import {
-    bufferAlloc,
-    bufferFrom,
-    bufferConcat,
-    bufferIsBuffer,
-    bufferToString,
-} from 'tuki:node/buffer';
+import { bufferAlloc, bufferFrom, bufferIsBuffer, bufferToString } from 'tuki:node/buffer';
 import { Readable, Writable } from 'node:stream';
 import { enumerableMethods } from 'tuki:node-stream/core';
 import { EventEmitter } from 'node:events';
@@ -17,6 +11,7 @@ import { statusCodes } from 'tuki:http/ops';
 import {
     Parser,
     checkFraming,
+    chunkBytes,
     frameHeader,
     headBytes,
     headerLine,
@@ -47,7 +42,6 @@ const {
     StringPrototypeEndsWith,
     StringPrototypeIncludes,
     StringPrototypeSlice,
-    NumberPrototypeToString,
     RegExpPrototypeExec,
     DecodeURIComponent,
     SetPrototypeAdd,
@@ -480,13 +474,7 @@ export class OutgoingMessage extends Writable {
         this.written += length;
         if (this.expected !== undefined && this.written > this.expected)
             throw httpError('ERR_HTTP_CONTENT_LENGTH_MISMATCH', 'Content-Length exceeded');
-        return this.chunked && length
-            ? bufferConcat([
-                  bufferFrom(NumberPrototypeToString(length, 16) + '\r\n'),
-                  bytes,
-                  bufferFrom('\r\n'),
-              ])
-            : bytes;
+        return this.chunked && length ? chunkBytes(bytes, length) : bytes;
     }
     protected finishBytes(): any {
         if (this.expected !== undefined && this.expected !== this.written)
