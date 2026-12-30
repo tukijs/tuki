@@ -40,6 +40,7 @@ import {
     validateNumber,
     validateString,
 } from 'tuki:node/errors';
+import { bufferFindBytes } from 'tuki:node/ops';
 import { emitWarning } from 'tuki:node/warnings';
 import { inspect as utilInspect } from 'tuki:node/inspect';
 import { addBufferPrototypeMethods } from 'tuki:node/buffer-accessors';
@@ -611,6 +612,31 @@ function searchBytes(buffer, needle, offset, isForward, end, unit) {
     // Reject mismatches in the scan before calling the full matcher. Coercing a
     // non-numeric end can resize or detach the needle, so let the matcher recheck it.
     const firstUnchecked = typeof end === 'number' ? 1 : 0;
+
+    // Check a short needle's first candidate before deciding how to scan the range.
+    if (matchLength <= 16) {
+        const position = isForward ? start : MathMin(start, last - (last % unit));
+        if (
+            (!firstUnchecked || haystack[position] === needle[0]) &&
+            matchesAt(haystack, needle, position, unit, firstUnchecked)
+        ) {
+            return position;
+        }
+        start = isForward ? position + unit : position - unit;
+    }
+
+    if (searchEnd >= 128 && unit === 1 && firstUnchecked) {
+        const from = isForward ? start : 0;
+        const until = isForward ? searchEnd : MathMin(start, last) + needleLength;
+        // Amortize the native call over a longer byte range.
+        if (until - from >= 128) {
+            const index = bufferFindBytes(haystack, needle, from, until, isForward);
+            if (index !== undefined) {
+                // The JavaScript scan can return the original signed-zero offset.
+                return index === 0 && start === 0 ? start : index;
+            }
+        }
+    }
 
     if (isForward) {
         for (let position = start; position <= last; position += unit) {

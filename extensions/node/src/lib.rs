@@ -57,6 +57,17 @@ use process::{
 use sea::{sea_asset, sea_asset_keys, sea_is_sea};
 
 #[op]
+fn buffer_find_bytes(
+    haystack: values::Uint8Array<'_>,
+    needle: values::Uint8Array<'_>,
+    start: usize,
+    end: usize,
+    forward: bool,
+) -> values::Result<Option<f64>> {
+    tuki_core::bytes::find_owned_byte_sequence(&haystack, &needle, start, end, forward)
+}
+
+#[op]
 fn parse_env_entries(content: String) -> Vec<String> {
     parse_env(&content)
         .into_iter()
@@ -119,6 +130,7 @@ extension! {
     dependencies = ["encoding", "webidl", "blob", "events", "workers", "inspect"],
     grants = ["fs", "node-crypto", "node-console", "node-url", "node-stream", "node-net", "node-dgram", "node-dns", "node-ffi", "node-sqlite", "node-test", "node-tls", "node-http", "node-zlib", "node-wasi"],
     ops = [
+        buffer_find_bytes,
         console_is_terminal,
         console_windows_color_depth,
         util_system_errors,
