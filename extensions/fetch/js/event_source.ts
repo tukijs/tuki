@@ -6,17 +6,14 @@ import { defineInterface, requiredArguments } from 'tuki:webidl/interfaces';
 import { urlGet, urlParse, urlSet } from 'tuki:url/ops';
 import { TextDecoder, decodeWith } from 'tuki:encoding/mod';
 import { AbortController, EventTarget, MessageEvent } from 'tuki:events/interfaces';
-import { fireEvent, fireTrustedEvent } from 'tuki:events/algorithms';
 import { cancelTimeout, scheduleTimeout } from 'tuki:events/ops';
-import { Headers } from 'tuki:fetch/headers';
+import { Headers, headersRecord } from 'tuki:fetch/headers';
 import { Response } from 'tuki:fetch/interfaces';
 import {
     acquireDefaultReader,
     readDefaultReader,
     releaseDefaultReader,
 } from 'tuki:streams/private';
-import { extractMimeType, essence } from 'tuki:fetch/mime';
-import { headersRecord } from 'tuki:fetch/headers';
 import { lazyModule } from 'tuki:core/lazy';
 
 const {
@@ -33,9 +30,14 @@ const {
 type FetchModule = typeof import('tuki:fetch/http');
 type EventsModule = typeof import('tuki:events/algorithms');
 type ConversionModule = typeof import('tuki:webidl/conversions');
+type MimeModule = typeof import('tuki:fetch/mime');
+
+// Installing the EventSource interface does not dispatch events or inspect responses.
 const loadFetch = lazyModule<FetchModule>('tuki:fetch/http');
 const loadEvents = lazyModule<EventsModule>('tuki:events/algorithms');
 const loadConversions = lazyModule<ConversionModule>('tuki:webidl/conversions');
+const loadMime = lazyModule<MimeModule>('tuki:fetch/mime');
+let mimeCache: MimeModule | undefined;
 let conversionCache: ConversionModule | undefined;
 let eventsCache: EventsModule | undefined;
 
@@ -184,7 +186,7 @@ export class EventSource extends EventTarget {
         return this.#queue(() => {
             if (this.#readyState === CLOSED) return;
             this.#readyState = CONNECTING;
-            fireEvent(this, 'error');
+            events().fireEvent(this, 'error');
         });
     }
 
@@ -196,7 +198,7 @@ export class EventSource extends EventTarget {
                 ReflectApply(abortControllerAbort, this.#controller, []);
             }
             this.#controller = undefined;
-            fireEvent(this, 'error');
+            events().fireEvent(this, 'error');
         });
     }
 
@@ -244,6 +246,7 @@ export class EventSource extends EventTarget {
                 this.close();
                 return;
             }
+            const { extractMimeType, essence } = (mimeCache ??= loadMime());
             const mime = extractMimeType(
                 headersRecord(ReflectApply(responseHeaders, response, [])),
             );
@@ -255,7 +258,7 @@ export class EventSource extends EventTarget {
             await this.#queue(() => {
                 if (this.#readyState === CLOSED) return;
                 this.#readyState = OPEN;
-                fireEvent(this, 'open');
+                events().fireEvent(this, 'open');
             });
             if (this.#readyState === CLOSED) return;
 
@@ -297,7 +300,7 @@ export class EventSource extends EventTarget {
                     data = '';
                     eventType = '';
                     await this.#queue(() => {
-                        if (this.#readyState !== CLOSED) fireTrustedEvent(this, event);
+                        if (this.#readyState !== CLOSED) events().fireTrustedEvent(this, event);
                     });
                     return;
                 }
