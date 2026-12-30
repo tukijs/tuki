@@ -32,3 +32,46 @@ test('TCP writes respect view offsets and preserve partial-write byte order', as
         await new Promise((resolve) => server.close(resolve));
     }
 });
+
+test('TCP writes use captured view and buffer accessors', async () => {
+    const server = createServer((socket) => socket.pipe(socket));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const client = connect(server.address().port, '127.0.0.1');
+    const received = [];
+    client.on('data', (chunk) => received.push(chunk));
+    const ended = once(client, 'end');
+    const data = Buffer.from([127, 7, 255, 128]).subarray(1, 3);
+    const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+    const descriptors = [
+        [ArrayBuffer.prototype, 'resizable'],
+        [ArrayBuffer.prototype, 'detached'],
+        [typedArrayPrototype, 'buffer'],
+        [typedArrayPrototype, 'byteOffset'],
+        [typedArrayPrototype, 'byteLength'],
+    ].map(([prototype, key]) => [prototype, key, Object.getOwnPropertyDescriptor(prototype, key)]);
+
+    try {
+        await once(client, 'connect');
+        try {
+            for (const [prototype, key] of descriptors) {
+                Object.defineProperty(prototype, key, {
+                    configurable: true,
+                    get() {
+                        throw new Error('Modified accessor ' + key);
+                    },
+                });
+            }
+            client.write(data);
+        } finally {
+            for (const [prototype, key, descriptor] of descriptors) {
+                Object.defineProperty(prototype, key, descriptor);
+            }
+        }
+        client.end();
+        await ended;
+        equal(Buffer.concat(received).toString('hex'), '07ff');
+    } finally {
+        client.destroy();
+        await new Promise((resolve) => server.close(resolve));
+    }
+});

@@ -183,3 +183,57 @@ async fn tcp_listen_is_synchronous_and_reports_bind_errors_immediately() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn tcp_end_copies_pending_bytes_from_a_sliced_fixed_view() {
+    let mut runtime = tuki_runtime::builder().build().unwrap();
+    Fixture::new()
+        .run_entry(
+            &mut runtime,
+            "end-copy.mjs",
+            r#"
+        import { Server, Client } from 'tuki:tcp';
+        const size = 256 * 1024;
+        const done = Promise.withResolvers();
+        const payload = new Uint8Array(size + 4).subarray(2, size + 2);
+        payload.fill(37);
+        Object.defineProperty(payload, Symbol.iterator, {
+            get() { throw new Error('iterated the TCP payload'); },
+        });
+        let received = 0;
+        const server = new Server({
+            hostname: '127.0.0.1', port: 0,
+            socket: {
+                data(_socket, bytes) {
+                    for (const byte of bytes) equal(byte, 37);
+                    received += bytes.length;
+                },
+                end() {
+                    equal(received, size);
+                    done.resolve();
+                },
+                error(_socket, error) { done.reject(error); },
+            },
+        });
+        server.listen();
+        const client = new Client({
+            hostname: '127.0.0.1', port: server.port,
+            socket: {
+                open(socket) {
+                    socket.end(payload);
+                    payload.fill(91);
+                },
+                error(_socket, error) { done.reject(error); },
+            },
+        });
+        await client.connect();
+        try {
+            await done.promise;
+        } finally {
+            await server.stop(true);
+        }
+    "#,
+        )
+        .await
+        .unwrap();
+}
