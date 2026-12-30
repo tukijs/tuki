@@ -24,7 +24,6 @@ import {
 } from 'tuki:fetch/headers';
 import type { Guard } from 'tuki:fetch/headers';
 import type { ReadableStream } from 'tuki:streams/private';
-import { parseURL } from 'tuki:url/private';
 import {
     defineInterface,
     illegalInvocation,
@@ -50,6 +49,7 @@ type Body = typeof import('tuki:fetch/body');
 type BodyRecord = import('tuki:fetch/body').BodyRecord;
 type ConsumeKind = import('tuki:fetch/body').ConsumeKind;
 type EventAlgorithms = typeof import('tuki:events/algorithms');
+type URLHelpers = typeof import('tuki:url/private');
 type AbortSignal = import('tuki:events/interfaces').AbortSignal;
 
 const {
@@ -72,7 +72,15 @@ const {
 
 const loadBody = lazyModule<Body>('tuki:fetch/body');
 const loadEvents = lazyModule<EventAlgorithms>('tuki:events/algorithms');
+const loadURLHelpers = lazyModule<URLHelpers>('tuki:url/private');
 let bodyCache: Body | undefined;
+let parseURLImpl: URLHelpers['parseURL'] | undefined;
+
+function parseURL(input: string) {
+    // Only URL-consuming operations need the URL extension's converters.
+    parseURLImpl ??= loadURLHelpers().parseURL;
+    return parseURLImpl(input);
+}
 
 function body(): Body {
     // A plain object copy avoids resolving the export on every namespace read. The module
