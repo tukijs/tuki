@@ -81,6 +81,55 @@ pub unsafe fn with_bytes_mut<T>(
     })
 }
 
+/// Search an in-bounds window of fixed, engine-owned backing stores. The result is an
+/// offset relative to the haystack view, -1 for a miss, or None to use the caller's
+/// regular path for unsupported views and ranges.
+pub fn find_owned_byte_sequence(
+    haystack: &Uint8Array<'_>,
+    needle: &Uint8Array<'_>,
+    start: usize,
+    end: usize,
+    forward: bool,
+) -> Result<Option<f64>> {
+    let result = with_owned_bytes(haystack, |bytes| {
+        let Some(window) = bytes.get(start..end) else {
+            return Ok(None);
+        };
+        with_owned_bytes(needle, |needle| {
+            let offset = if forward {
+                memchr::memmem::find(window, needle)
+            } else {
+                memchr::memmem::rfind(window, needle)
+            };
+            offset.map_or(-1.0, |offset| (start + offset) as f64)
+        })
+    })?;
+
+    Ok(result.transpose()?.flatten())
+}
+
+// The only callers perform Rust searches without entering or allocating in the engine.
+fn with_owned_bytes<T>(
+    array: &Uint8Array<'_>,
+    search: impl FnOnce(&[u8]) -> T,
+) -> Result<Option<T>> {
+    let buffer = array.raw().viewed_array_buffer();
+    if buffer.is_shared_array_buffer() || !buffer.is_fixed_length() || buffer.is_detached() {
+        return Ok(None);
+    }
+    let (_, offset, length) = view_range(array)?;
+    buffer.with_data_block(|block| {
+        if block.is_external() || block.is_in_shared_store() {
+            return Ok(None);
+        }
+        let start = block_start(block, offset, length)?;
+        // SAFETY: The rooted view is within a borrowed, fixed, engine-owned block.
+        // The search calls no JS, and both views may read an overlapping block.
+        let bytes = unsafe { std::slice::from_raw_parts(start, length) };
+        Ok(Some(search(bytes)))
+    })
+}
+
 pub struct Bytes(pub Vec<u8>);
 
 impl<'js> IntoJs<'js> for Bytes {
@@ -117,4 +166,39 @@ pub fn raw_pointer(array: &Uint8Array<'_>) -> Result<usize> {
         return Ok(0);
     }
     buffer.with_data_block(|block| Ok(block_start(block, offset, length)? as usize))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::engine::Engine;
+
+    #[test]
+    fn owned_search_reports_view_relative_matches_and_checked_ranges() {
+        let engine = Engine::new().unwrap();
+        engine.with(|ctx| {
+            let data = Uint8Array::new(ctx, b"!abababa!").unwrap();
+            let needle = Uint8Array::new(ctx, b"aba").unwrap();
+            assert_eq!(
+                find_owned_byte_sequence(&data, &needle, 2, 8, true).unwrap(),
+                Some(3.0)
+            );
+            assert_eq!(
+                find_owned_byte_sequence(&data, &needle, 0, 6, false).unwrap(),
+                Some(3.0)
+            );
+            assert_eq!(
+                find_owned_byte_sequence(&data, &needle, 0, 2, true).unwrap(),
+                Some(-1.0)
+            );
+            assert_eq!(
+                find_owned_byte_sequence(&data, &needle, 0, usize::MAX, true).unwrap(),
+                None
+            );
+            assert_eq!(
+                find_owned_byte_sequence(&data, &data, 0, 9, true).unwrap(),
+                Some(0.0)
+            );
+        });
+    }
 }

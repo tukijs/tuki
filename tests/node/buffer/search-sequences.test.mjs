@@ -37,3 +37,53 @@ test('shared and aliased needles reflect changes between searches', () => {
     equal(data.indexOf(needle, 1), 4);
     equal(data.lastIndexOf(needle), 4);
 });
+
+test('long byte searches use the view window and find the last overlapping match', () => {
+    const storage = Buffer.alloc(776, 0x61);
+    const bytes = storage.subarray(4, 772);
+    const rawNeedle = new Uint8Array([0xff, 0x61, 0x62, 0x61, 0xff]);
+    const needle = rawNeedle.subarray(1, 4);
+    for (const key of ['length', 'buffer', 'byteOffset', 'byteLength']) {
+        Object.defineProperty(needle, key, {
+            get() {
+                throw new Error('search read a shadowed ' + key);
+            },
+        });
+    }
+    bytes.write('abababa', 500);
+    storage.write('aba', 773);
+
+    equal(bytes.indexOf(needle), 500);
+    equal(bytes.indexOf('aba', 501), 502);
+    equal(bytes.lastIndexOf(needle), 504);
+    equal(bytes.lastIndexOf(needle, 503), 502);
+    equal(bytes.lastIndexOf(needle, -267), 500);
+    equal(bytes.indexOf('aba', 505), -1);
+    equal(bytes.indexOf('aab', 501), -1);
+
+    // Both views share the same backing store and may overlap.
+    equal(bytes.indexOf(bytes.subarray(500, 503)), 500);
+    equal(bytes.lastIndexOf(bytes.subarray(500, 503)), 504);
+});
+
+test('long shared and resizable searches see changes to bytes and current bounds', () => {
+    const shared = Buffer.from(new SharedArrayBuffer(1024));
+    const needle = Buffer.from([1, 2]);
+    shared.set(needle, 800);
+    equal(shared.indexOf(needle), 800);
+    equal(shared.lastIndexOf(needle, 799), -1);
+
+    const sharedNeedle = new Uint8Array(new SharedArrayBuffer(2));
+    sharedNeedle.set(needle);
+    const owned = Buffer.from(shared);
+    equal(owned.lastIndexOf(sharedNeedle), 800);
+    sharedNeedle[1] = 3;
+    equal(owned.lastIndexOf(sharedNeedle), -1);
+
+    const rab = new ArrayBuffer(1024, { maxByteLength: 2048 });
+    const tracking = new Uint8Array(rab);
+    tracking.set(needle, 800);
+    equal(Buffer.prototype.indexOf.call(tracking, needle), 800);
+    rab.resize(512);
+    equal(Buffer.prototype.lastIndexOf.call(tracking, needle), -1);
+});

@@ -1,4 +1,11 @@
 declare module 'tuki:node/ops' {
+    export function bufferFindBytes(
+        haystack: Uint8Array,
+        needle: Uint8Array,
+        start: number,
+        end: number,
+        forward: boolean,
+    ): number | undefined;
     export function processPrintDiagnostic(message: string): boolean;
     export function consoleWindowsColorDepth(): number;
     /** Whether `node:util` colors inspected values by default. */
