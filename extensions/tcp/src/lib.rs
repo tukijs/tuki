@@ -973,7 +973,7 @@ fn tcp_write<'js>(
     } else {
         let stream = h.stream()?;
 
-        // SAFETY: private transport callers snapshot shared inputs with nativeBytes.
+        // SAFETY: private transport callers snapshot shared inputs before calling this op.
         // try_write neither enters JS nor retains the rooted view after the syscall.
         match unsafe { with_bytes(&bytes, |bytes| stream.try_write(bytes)) }? {
             Ok(n) => u32::try_from(n).map_err(|_| io::ErrorKind::InvalidData.into()),

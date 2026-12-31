@@ -1,7 +1,7 @@
 // The transport contract is independent of public handlers and Node streams.
 // Exactly one accept, read and writable wait may be outstanding per handle.
 import { primordials } from 'tuki:core/primordials';
-import { nativeBytes } from 'tuki:encoding/bytes';
+import { byteView, nativeBytes } from 'tuki:encoding/bytes';
 import { encodeUtf8 } from 'tuki:encoding/mod';
 import {
     tcpTlsUpgrade,
@@ -38,10 +38,13 @@ const {
     TypeError,
     RangeError,
     NumberIsInteger,
+    ArrayBufferDetached,
+    ArrayBufferResizable,
     Uint8Array,
     TypedArrayBuffer,
     TypedArrayByteOffset,
     TypedArrayByteLength,
+    TypedArrayTag,
 } = primordials;
 
 export type {
@@ -103,7 +106,25 @@ export function endpoint(hostname: string, port: number): void {
 }
 
 export function bytes(data: Payload): Uint8Array {
-    return typeof data === 'string' ? encodeUtf8(data) : nativeBytes(data);
+    if (typeof data === 'string') return encodeUtf8(data);
+
+    if (TypedArrayTag(data) === 'Uint8Array') {
+        const buffer = TypedArrayBuffer(data);
+        try {
+            // The same offset and length are already available on a fixed view.
+            if (!ArrayBufferResizable(buffer) && !ArrayBufferDetached(buffer)) {
+                return data as Uint8Array;
+            }
+        } catch {
+            // The ArrayBuffer getter rejects shared storage. Snapshot it before writing.
+            return new Uint8Array(byteView(data));
+        }
+
+        // Keep the existing fixed-length view or detached-buffer error.
+        return byteView(data);
+    }
+
+    return nativeBytes(data);
 }
 
 export function length(data: Uint8Array): number {
