@@ -57,3 +57,44 @@ test('HTTP serialization revalidates header arrays changed after setHeader', () 
 
     equal(error.code, 'ERR_INVALID_CHAR');
 });
+
+test('chunk framing uses captured Buffer and typed array operations', () => {
+    const message = response();
+    const bytes = Buffer.from([0, 255, 13, 10, 128]);
+    const writes = [];
+    message.socket = {
+        write(chunk, callback) {
+            writes.push(chunk);
+            callback();
+            return true;
+        },
+    };
+    message.writeHead(200);
+    const concat = Buffer.concat;
+    const from = Buffer.from;
+    const allocUnsafe = Buffer.allocUnsafe;
+    const set = Uint8Array.prototype.set;
+    const toString = Number.prototype.toString;
+    const unexpected = () => {
+        throw new Error('Modified framing intrinsic was called');
+    };
+    try {
+        Buffer.concat = unexpected;
+        Buffer.from = unexpected;
+        Buffer.allocUnsafe = unexpected;
+        Uint8Array.prototype.set = unexpected;
+        Number.prototype.toString = unexpected;
+        message.write(bytes);
+        message.end();
+    } finally {
+        Buffer.concat = concat;
+        Buffer.from = from;
+        Buffer.allocUnsafe = allocUnsafe;
+        Uint8Array.prototype.set = set;
+        Number.prototype.toString = toString;
+    }
+
+    const wire = Buffer.concat(writes);
+    const start = wire.indexOf('\r\n\r\n') + 4;
+    equal(wire.subarray(start).toString('hex'), '350d0a00ff0d0a800d0a300d0a0d0a');
+});

@@ -3,9 +3,11 @@ import {
     bufferAlloc,
     bufferAllocUnsafe,
     bufferConcat,
+    bufferFrom,
     bufferIndexOf,
     bufferSubarray,
     bufferToString,
+    kMaxLength,
 } from 'tuki:node/buffer';
 import { primordials } from 'tuki:core/primordials';
 import { parseHead, encodeHead } from 'tuki:http/ops';
@@ -21,6 +23,7 @@ const {
     ArrayPrototypePush,
     Number,
     NumberIsSafeInteger,
+    NumberPrototypeToString,
     ObjectHasOwn,
     RegExpPrototypeExec,
     StringPrototypeSplit,
@@ -28,6 +31,7 @@ const {
     StringPrototypeTrim,
     TypedArrayByteLength,
     TypedArraySet,
+    TypedArrayTag,
     ReflectApply,
     TypedArrayLength,
 } = primordials;
@@ -38,6 +42,7 @@ const hexPattern = /^[0-9a-fA-F]+$/;
 
 export const maxHeaderSize = 16 * 1024;
 const emptyBuffer = bufferAlloc(0);
+const chunkTerminator = bufferFrom('\r\n');
 export function httpError(code: string, message: string): Error {
     const error: any = new Error(message);
     error.code = code;
@@ -465,6 +470,25 @@ export function headBytes(head: string, body?: Uint8Array): Uint8Array {
     if (bodyLength !== 0) {
         TypedArraySet(bytes, body, head.length);
     }
+
+    return bytes;
+}
+
+/** Frame a chunk in one Buffer so the socket still receives a single write. */
+export function chunkBytes(body: Uint8Array, length: number): Uint8Array {
+    const prefix = NumberPrototypeToString(length, 16) + '\r\n';
+    const offset = prefix.length;
+    const size = offset + TypedArrayByteLength(body) + 2;
+    // Use concat's existing error behavior for unsupported views or oversized frames.
+    if (size > kMaxLength || TypedArrayTag(body) !== 'Uint8Array') {
+        return bufferConcat([bufferFrom(prefix), body, chunkTerminator]);
+    }
+
+    const bytes = bufferAllocUnsafe(size);
+    encodeHead(bytes, prefix);
+    TypedArraySet(bytes, body, offset);
+    // Read the view length again, as concat does. A shared buffer may grow.
+    TypedArraySet(bytes, chunkTerminator, offset + TypedArrayByteLength(body));
 
     return bytes;
 }
