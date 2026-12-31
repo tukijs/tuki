@@ -137,6 +137,41 @@ class ValidationTests(unittest.TestCase):
             update.crate_version('[package]\nversion = "0.1.4-dev"\n')
 
 
+class AncestryTests(unittest.TestCase):
+    def test_only_strict_descendants_are_allowed(self):
+        github = update.GitHub(None)
+        for status, ahead, behind, expected in [
+            ("ahead", 4, 0, True),
+            ("behind", 0, 4, False),
+            ("diverged", 2, 3, False),
+            ("identical", 0, 0, False),
+        ]:
+            with self.subTest(status=status), patch.object(
+                github, "request", return_value={
+                    "status": status, "ahead_by": ahead, "behind_by": behind,
+                    "merge_base_commit": {"sha": OLD},
+                },
+            ) as request:
+                self.assertEqual(update.forward_update(github, OLD, PIN), expected)
+                request.assert_called_once_with(
+                    f"/repos/{update.UPSTREAM}/compare/{OLD}...{PIN}"
+                )
+
+    def test_same_revision_needs_no_api_call(self):
+        github = update.GitHub(None)
+        with patch.object(github, "request") as request:
+            self.assertFalse(update.forward_update(github, PIN, PIN))
+            request.assert_not_called()
+
+    def test_unverified_ancestry_fails_closed(self):
+        github = update.GitHub(None)
+        for response in [{}, {"status": "ahead", "ahead_by": 1, "behind_by": 0,
+                              "merge_base_commit": {"sha": PIN}}]:
+            with patch.object(github, "request", return_value=response):
+                with self.assertRaises(update.UpdateError):
+                    update.forward_update(github, OLD, PIN)
+
+
 class LifecycleTests(unittest.TestCase):
     def test_merged_revision_does_nothing(self):
         plan = update.lifecycle_plan(PIN, PIN, [])

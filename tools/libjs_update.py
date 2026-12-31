@@ -197,6 +197,26 @@ def automated_revision(pull):
     return revision if SHA_PATTERN.fullmatch(revision) else None
 
 
+def forward_update(github, current, target):
+    require_sha(current, "current revision")
+    require_sha(target, "target revision")
+    if current == target:
+        return False
+    comparison = github.request(f"/repos/{UPSTREAM}/compare/{current}...{target}")
+    status = comparison.get("status")
+    if status in {"behind", "diverged", "identical"}:
+        return False
+    if (
+        status == "ahead"
+        and comparison.get("behind_by") == 0
+        and isinstance(comparison.get("ahead_by"), int)
+        and comparison["ahead_by"] > 0
+        and (comparison.get("merge_base_commit") or {}).get("sha") == current
+    ):
+        return True
+    raise UpdateError("could not verify forward libjs-sys ancestry")
+
+
 def lifecycle_plan(current, target, pulls):
     if current == target:
         return {"action": "none", "reason": "revision already merged"}
@@ -384,7 +404,11 @@ def command_resolve(args):
         f"/repos/{args.repository}/pulls",
         {"state": "open"},
     )
-    plan = lifecycle_plan(current, target["revision"], pulls)
+    plan = (
+        lifecycle_plan(current, target["revision"], pulls)
+        if forward_update(github, current, target["revision"])
+        else {"action": "none", "reason": "candidate is not a forward update"}
+    )
     result = {
         **target,
         "current": current,
@@ -444,6 +468,7 @@ def command_publish(args):
     metadata = json.loads(Path(args.metadata).read_text())
     revision = require_sha(metadata["revision"], "libjs-sys revision")
     branch = BRANCH_PREFIX + revision
+    subprocess.check_call(["git", "fetch", "origin", args.base], cwd=root)
     current = current_revision(
         subprocess.check_output(
             ["git", "show", f"origin/{args.base}:Cargo.toml"],
@@ -451,6 +476,13 @@ def command_publish(args):
             text=True,
         )
     )
+    github = GitHub(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
+    if not forward_update(github, current, revision):
+        print("candidate is not a forward update")
+        return 0
+    if current != metadata["current"]:
+        print("base pin changed after preparation; retry on the next run")
+        return 0
     pulls = []
     page = 1
     while True:
@@ -491,6 +523,9 @@ def command_publish(args):
         cwd=root,
     )
     subprocess.check_call(["git", "fetch", "origin", args.base], cwd=root)
+    if subprocess.check_output(["git", "rev-parse", "HEAD^"], cwd=root, text=True).strip() != subprocess.check_output(["git", "rev-parse", f"origin/{args.base}"], cwd=root, text=True).strip():
+        print("base changed after checkout; retry on the next run")
+        return 0
     subprocess.check_call(
         ["git", "push", "--force-with-lease", "origin", f"HEAD:refs/heads/{branch}"],
         cwd=root,
